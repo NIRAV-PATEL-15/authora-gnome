@@ -95,7 +95,7 @@ gnome-shell ── extension.js (St/Clutter UI, PanelMenu.Button)
                    │  JSON lines over stdin/stdout (Gio.Subprocess, async reads only)
                    ▼
               authora-helper (python3) ── vault.json, state.json   (~/.local/share/authora-gnome/, 0700 dir, 0600 files)
-                   └── GNOME Keyring (libsecret): PIN pepper
+                   └── GNOME Keyring (libsecret), in-memory *session* collection only: PIN pepper
 ```
 - The extension spawns the helper on `enable()` and kills it on `disable()`. If the helper dies, the UI shows "locked" and
   respawns it on the next open.
@@ -119,19 +119,30 @@ gnome-shell ── extension.js (St/Clutter UI, PanelMenu.Button)
 ## Vault format (`vault.json`, versioned)
 ```
 { "v": 1,
-  "data":   { "iv", "ct" },                       // AES-256-GCM over JSON {entries:[…], createdAt} with a random 32-byte DEK
+  "data":   { "iv", "ct" },                       // AES-256-GCM over JSON {entries:[…], createdAt, pinPepper?} with a random 32-byte DEK
   "master": { "kdf": {argon2id, salt, m, t, p}, "iv", "ct" },   // DEK wrapped by Argon2id(master password)
   "pin":    { "kdf": {…}, "iv", "ct" } | null }  // DEK wrapped by Argon2id(PIN ‖ pepper)
 ```
 - **KDF:** Argon2id with `m=65536` (64 MiB), `t=3`, `p=1`, a 16-byte salt and a 32-byte output for both slots.
-- **Pepper:** 32 random bytes stored in the GNOME Keyring (libsecret schema `org.authora.gnome`, attribute `kind=pin-pepper`).
-  - Without the pepper, the PIN slot can't be opened, so a copied `vault.json` can only be attacked through the master password.
-  - If the keyring is locked or the pepper is missing, the PIN is unavailable and the master password is asked for.
-    That is never an error that loses data.
+- **Pepper:** 32 random bytes, never stored on disk in the clear. It is kept in two places:
+  - inside the encrypted `data` (`pinPepper`, base64), so only the DEK can reveal it;
+  - for the current login session only, in GNOME Keyring's in-memory **session** collection (`Secret.COLLECTION_SESSION`;
+    libsecret schema `org.authora.gnome`, attribute `kind=pin-pepper`). That collection is never locked and is wiped at
+    logout and reboot. Lookups read only that collection and never unlock anything, so they can't prompt.
+  - **The PIN only works within a login session.** After a reboot or logout the session copy is gone, the PIN is
+    unavailable, and the master password is needed once; that unlock puts the pepper back into the session collection,
+    and the same PIN works again until logout. A stolen powered-off disk (vault, state and login keyring) therefore holds
+    no pepper and can only be attacked through the master password.
+  - Older versions kept the pepper in the persistent login keyring. The helper deletes any such copy (skipping locked
+    items, which are retried at the next start). A vault without `pinPepper` in its data has its PIN slot erased at the
+    next master-password unlock, and the user is offered a new PIN.
+  - A missing pepper is never an error that loses data, and it doesn't count as a wrong PIN.
 - **Writes** are atomic (temp file + fsync + rename), and the previous good file is kept as `vault.json.bak`, as in Authora.
-- **Changing the PIN** rewraps the DEK in a new PIN slot. **Changing the master password** rewraps it in a new master slot.
-  Neither re-encrypts the data.
-- **Erasing the PIN** (9 failures) sets `"pin": null` and deletes the pepper.
+- **Changing the PIN** writes the new PIN slot and the new pepper (inside the data) to disk first, twice so the old slot
+  leaves `vault.json.bak`, and only then gives the pepper to the session keyring. **Changing the master password** rewraps
+  the DEK in a new master slot without re-encrypting the data.
+- **Erasing the PIN** (9 failures) sets `"pin": null`, removes `pinPepper` from the data when unlocked (otherwise at the
+  next master-password unlock), deletes the session pepper, and writes twice.
 - **`state.json`** holds the attempt counters `{pinFailures, pinLockedAt, pwFailures, pwBlockedUntil}` and settings
   `{autoLockMinutes: 15, clipboardClearSeconds: 30}`.
 

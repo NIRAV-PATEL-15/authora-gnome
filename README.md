@@ -113,26 +113,28 @@ slowed down (5 s, doubling up to 5 min; after 20 wrong in a row, one try per hou
 - **The vault** (`~/.local/share/authora-gnome/vault.json`, owner-only permissions) is encrypted with AES-256-GCM using a
   random key. That key is stored twice:
   - locked with your **master password** (Argon2id, 64 MiB, 3 passes);
-  - locked with your **PIN plus a random 32-byte secret kept in GNOME Keyring**.
+  - locked with your **PIN plus a random 32-byte secret (the "PIN key")**.
 
-  A copy of the vault file taken off your machine can't be attacked through the PIN, because the keyring secret isn't in
-  it. Only the master password can open it.
-
-  That protects a copy of `vault.json` on its own. It does **not** protect a stolen *whole disk* (a lost laptop, a disk
-  image, a full home-directory backup): the keyring secret is stored in your login keyring on the same disk, and that
-  keyring is only as strong as your login password. With the disk and a weak (or empty) login password, an attacker
-  can recover the keyring secret and then try all 1,000,000 PINs offline, without your master password. Protection
-  against a stolen disk therefore depends on **full-disk encryption** and a good login/keyring password. Turn on
-  full-disk encryption (on Ubuntu: "Encrypt the new Ubuntu installation" / LUKS at install time).
-- **If GNOME Keyring is locked or unavailable,** the PIN simply isn't offered and you use the master password. Nothing is lost.
+  The PIN key is never written to disk in the clear. It's stored inside the encrypted vault (only your master password
+  or PIN can reveal it) and, while you're logged in, in GNOME Keyring's in-memory *session* store, which is wiped when
+  you log out or shut down.
+- **The PIN only works within a login session**, like a phone that asks for its passcode after a restart. After
+  restarting or logging in, unlock once with your master password; then your PIN works until you log out. So a stolen
+  laptop that's powered off, a disk image or a backup of your home folder (even including your login keyring) can only
+  be attacked through the master password, never through the 1,000,000 possible PINs. That's why the master password
+  must be strong and unique.
+- **Full-disk encryption is still recommended** (on Ubuntu: "Encrypt the new Ubuntu installation" / LUKS at install time).
+  Authora's vault is safe on an unencrypted disk, but the rest of your system isn't, and someone who can tamper with an
+  unencrypted disk could plant software that captures what you type the next time you log in.
+- **If GNOME Keyring is unavailable,** the PIN simply isn't offered and you use the master password. Nothing is lost.
 - **Wrong-PIN attempts are counted before the PIN is checked,** and the count is stored on disk, so restarting doesn't
   reset it.
 - **Network:** none. Authora for GNOME makes no network requests.
 
 **Limits you should know:**
-- Anyone who can run programs as you while your keyring is unlocked can read the keyring secret and try all
-  1,000,000 PINs offline. That's the same trust level as your logged-in session. Use a strong master password and lock
-  your screen.
+- While you're logged in, anyone who can run programs as you can read the PIN key from the session keyring and try all
+  1,000,000 PINs offline. That's the same trust level as your logged-in session itself (such a program could also just
+  watch you type). Lock your screen when you step away.
 - There's **no recovery** if you forget both the PIN and the master password. Keep an exported backup.
 
 ## Troubleshooting

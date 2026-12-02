@@ -80,7 +80,7 @@ class Server(unittest.TestCase):
         self.assertEqual(locked["code"], "pin_locked")
         self.assertGreater(locked["waitMs"], 0)
         self.assertGreater(h.ok("status")["pin"]["lockedMs"], 0)
-        h.ok("unlockPassword", password="Secret#1234")
+        self.assertEqual(h.ok("unlockPassword", password="Secret#1234"), {"pinAvailable": True})
         self.assertEqual(h.ok("status")["pin"]["failures"], 0)
 
     def test_bad_lines_do_not_kill_helper(self):

@@ -105,7 +105,8 @@ class Server:
         exists = self.v.exists()
         st = self.v.state.pin_status()
         return {"state": "setup" if not exists else "unlocked" if self.v.is_unlocked else "locked",
-                "pin": {"available": exists and self.v.has_pin(), **st},
+                "pin": {"available": exists and self.v.has_pin(), "configured": exists and self.v.has_pin_slot(),
+                        **st},
                 "passwordWaitMs": self.v.state.password_wait_ms()}
 
     def op_setup(self, a):
@@ -118,7 +119,7 @@ class Server:
 
     def op_unlockPassword(self, a):
         self.v.unlock_password(_str(a, "password", max_len=1024))
-        return {}
+        return {"pinAvailable": self.v.has_pin()}  # False: offer to set a (new) PIN
 
     def op_lock(self, a):
         self.v.lock()

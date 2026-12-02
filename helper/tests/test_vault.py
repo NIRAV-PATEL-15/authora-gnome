@@ -169,8 +169,8 @@ class VaultTests(unittest.TestCase):
     def test_change_pin_and_password_rewrap_without_reencrypting_data(self):
         self.setup_vault()
         self.v.unlock_pin(PIN)
+        self.v.set_pin("730215")  # re-seals the data: it carries the new PIN pepper
         before = json.load(open(os.path.join(self.dir, "vault.json")))["data"]["ct"]
-        self.v.set_pin("730215")
         self.v.change_password(PW, "Better#2345")
         after = json.load(open(os.path.join(self.dir, "vault.json")))["data"]["ct"]
         self.assertEqual(before, after)

@@ -1,9 +1,18 @@
 """The vault: entries encrypted with a random DEK; the DEK is wrapped twice —
-by the master password and by (PIN ‖ keyring pepper)."""
+by the master password and by (PIN ‖ pepper).
+
+The 32-byte PIN pepper is never stored on disk in the clear: it lives inside the encrypted data (only the DEK reveals
+it) and, for the current login session only, in the keyring's in-memory session collection. After a reboot or logout
+the PIN can't be used until the master password has been entered once, so a stolen disk can only be attacked through
+the master password."""
+import base64
+import binascii
 import json
 import os
+import sys
 import time
 
+from .keyring import KeyringError
 from .crypto import (DEFAULT_KDF, WrongPasswordError, decrypt, derive_key, encrypt, is_box, is_kdf, new_kdf,
                      password_bytes, seal)
 from .otp import Entry
@@ -29,6 +38,14 @@ class WrongPin(Exception):
         self.erased = erased
 
 
+def _pepper(v):
+    try:
+        b = base64.b64decode(v, validate=True) if isinstance(v, str) else b""
+    except (binascii.Error, ValueError):
+        return None
+    return b if len(b) == 32 else None
+
+
 def _now_ms():
     return int(time.time() * 1000)
 
@@ -44,6 +61,7 @@ class Vault:
         self.now = now
         self._dek = None
         self._entries = None
+        self._pin_pepper = None
 
     # ---------- file ----------
     def exists(self) -> bool:
@@ -109,10 +127,14 @@ class Vault:
     def _unwrap(slot: dict, secret: bytes) -> bytes:
         return decrypt(slot, derive_key(secret, slot["kdf"]))
 
-    def _new_pin_slot(self, pin: str, dek: bytes) -> dict:
-        pepper = os.urandom(32)
-        self.pepper.set(pepper)
-        return self._wrap(pin.encode() + pepper, dek)
+    def _publish_pepper(self, pepper: bytes, strict=False) -> None:
+        """Hand the pepper to the session keyring so the PIN works for the rest of this login session."""
+        try:
+            self.pepper.set(pepper)
+        except KeyringError:
+            if strict:
+                raise
+            sys.stderr.write("authora-helper: session keyring unavailable; PIN unlock off for this session\n")
 
     @staticmethod
     def _check_password(password, pin=None):
@@ -137,12 +159,20 @@ class Vault:
             raise ValueError("exists")
         self._check_pin(pin)
         self._check_password(password, pin)
-        dek = os.urandom(32)
-        doc = {"v": 1, "master": self._wrap(password_bytes(password), dek), "pin": self._new_pin_slot(pin, dek)}
-        self._dek, self._entries = dek, []
+        dek, pepper = os.urandom(32), os.urandom(32)
+        doc = {"v": 1, "master": self._wrap(password_bytes(password), dek), "pin": self._wrap(pin.encode() + pepper, dek)}
+        self._dek, self._entries, self._pin_pepper = dek, [], pepper
         doc["data"] = self._seal_data()
         self._write(doc)
         self.state.reset_pin()
+        self._publish_pepper(pepper)  # after the vault is on disk
+
+    def has_pin_slot(self) -> bool:
+        """A PIN is set up (it may still need one master-password unlock this login session)."""
+        try:
+            return self._read().get("pin") is not None
+        except (OSError, ValueError):
+            return False
 
     def has_pin(self) -> bool:
         try:
@@ -155,6 +185,7 @@ class Vault:
         data = json.loads(decrypt(doc["data"], dek))
         self._entries = [Entry.from_dict(e) for e in data.get("entries", []) if isinstance(e, dict)]
         self._created = data.get("createdAt")
+        self._pin_pepper = _pepper(data.get("pinPepper"))
         self._dek = dek
 
     def unlock_pin(self, pin: str) -> None:
@@ -196,16 +227,31 @@ class Vault:
         self._open(doc, dek)
         self.state.password_ok()
         self.state.reset_pin()
+        if doc.get("pin") is not None and self._pin_pepper is None:
+            # A vault from before: its pepper was only in the persistent login keyring, which is no longer used.
+            # That slot can't be opened safely any more; drop it (the UI then offers a new PIN).
+            self.erase_pin()
+        elif doc.get("pin") is None and self._pin_pepper is not None:
+            self._pin_pepper = None  # the slot was erased while locked: forget the stale pepper too
+            self._save(twice=True)
+        elif self._pin_pepper is not None:
+            self._publish_pepper(self._pin_pepper)
 
     def lock(self) -> None:
         self._dek = None
         self._entries = None
+        self._pin_pepper = None
 
     def erase_pin(self) -> None:
         if os.path.exists(self.path) or os.path.exists(self.bak):
             doc = self._read()
-            if doc.get("pin") is not None:
-                doc["pin"] = None
+            changed = doc.get("pin") is not None
+            doc["pin"] = None
+            if self._dek is not None and self._pin_pepper is not None:
+                self._pin_pepper = None
+                doc["data"] = self._seal_data()
+                changed = True
+            if changed:
                 self._write(doc)
                 self._write(doc)  # second write rotates the PIN slot out of vault.json.bak
         self.pepper.delete()
@@ -218,12 +264,16 @@ class Vault:
 
     def _seal_data(self) -> dict:
         body = {"entries": [e.to_dict() for e in self._entries], "createdAt": getattr(self, "_created", None) or self.now()}
+        if self._pin_pepper is not None:
+            body["pinPepper"] = base64.b64encode(self._pin_pepper).decode()
         return encrypt(json.dumps(body, separators=(",", ":")).encode(), self._dek)
 
-    def _save(self):
+    def _save(self, twice=False):
         doc = self._read()
         doc["data"] = self._seal_data()
         self._write(doc)
+        if twice:
+            self._write(doc)
 
     def entries(self) -> list:
         self._need()
@@ -261,10 +311,19 @@ class Vault:
     def set_pin(self, pin: str) -> None:
         self._need()
         self._check_pin(pin)
+        pepper = os.urandom(32)
         doc = self._read()
-        doc["pin"] = self._new_pin_slot(pin, self._dek)
-        self._write(doc)
+        doc["pin"] = self._wrap(pin.encode() + pepper, self._dek)
+        previous, self._pin_pepper = self._pin_pepper, pepper
+        try:
+            doc["data"] = self._seal_data()
+            self._write(doc)
+            self._write(doc)  # rotate the old slot out of vault.json.bak
+        except Exception:
+            self._pin_pepper = previous
+            raise
         self.state.reset_pin()
+        self._publish_pepper(pepper, strict=True)  # only once the vault holds the new slot
 
     def _verify_master(self, password: str) -> None:
         """Check the master password with the same throttle and counters as a password unlock."""

@@ -7,6 +7,9 @@ const { PinBoxes } = Me.imports.pinBoxes;
 const { pulse, fadeIn, shake } = Me.imports.anim;
 const { mmss } = Me.imports.rules;
 
+// The PIN key is kept only for the current login session (see README, "How it keeps your secrets safe").
+const SESSION_NOTE = 'After restarting or logging in, unlock once with your master password; then your PIN works until you log out.';
+
 var LockedView = class LockedView {
     /** status: the helper's `status` result */
     constructor(ctx, status, { message = '' } = {}) {
@@ -17,7 +20,7 @@ var LockedView = class LockedView {
         if (status.pin.available)
             this._showPin(message);
         else
-            this._showPassword(message);
+            this._showPassword(message || (status.pin.configured ? SESSION_NOTE : ''), { forgot: false });
     }
 
     _swap(actor) {
@@ -99,7 +102,7 @@ var LockedView = class LockedView {
             if (e.code === 'wrong_pin' && e.erased)
                 return this._showPassword(e.message, { forgot: true });
             if (e.code === 'pin_unavailable')
-                return this._showPassword('PIN unlock is unavailable. Use your master password.', { forgot: true });
+                return this._showPassword(`PIN unlock is unavailable. ${SESSION_NOTE}`, { forgot: false });
             if (e.code === 'pin_locked')
                 return this._lockBoxes(boxes, msg, e.waitMs);
             if (e.code === 'wrong_pin') {
@@ -115,6 +118,7 @@ var LockedView = class LockedView {
         }
     }
 
+    /** forgot: the user said they forgot the PIN (or it was erased), so offer a new one even if it still works. */
     _showPassword(message, { forgot = true } = {}) {
         const box = this._header('Enter your master password');
         const pw = ui.entry('Master password', { password: true, onActivate: () => go() });
@@ -128,10 +132,11 @@ var LockedView = class LockedView {
             const busy = pulse(this._orb);
             btn.reactive = false;
             try {
-                await this._ctx.client.request('unlockPassword', { password });
+                const { pinAvailable } = await this._ctx.client.request('unlockPassword', { password });
                 busy.stop();
-                // Used "Forgot PIN" (or the PIN is gone): offer a new PIN before the codes.
-                this._ctx.unlocked({ offerNewPin: forgot });
+                // Used "Forgot PIN", or there's no usable PIN after this unlock: offer a new PIN before the codes.
+                // (After a restart the same PIN works again once the master password has been entered.)
+                this._ctx.unlocked({ offerNewPin: forgot || !pinAvailable });
             } catch (e) {
                 busy.stop();
                 btn.reactive = true;
