@@ -297,6 +297,56 @@ class ImportErrors(unittest.TestCase):
         self.assertEqual(r["error"], {"code": "bad_request", "message": "That isn't a backup Authora can read"})
 
 
+class SafeErrors(unittest.TestCase):
+    """Ops that carry secrets never answer with a generic 'Something went wrong' for known problems."""
+
+    def setUp(self):
+        self.h = Helper()
+        self.h.ok("setup", password="Secret#1234", pin="482913")
+
+    def tearDown(self):
+        self.h.close()
+
+    def test_unreadable_vault_files(self):
+        h = self.h
+        h.ok("addUri", text=URI)
+        h.ok("lock")
+        for name in ("vault.json", "vault.json.bak"):
+            with open(os.path.join(h.dir, name), "w") as f:
+                f.write("{garbage")
+        self.assertEqual(h.ok("status")["state"], "locked")
+        for op, args in (("unlockPassword", {"password": "Secret#1234"}), ("unlockPin", {"pin": "482913"})):
+            err = h.call(op, **args)["error"]
+            self.assertEqual(err["code"], "vault_damaged", op)
+            self.assertIn("damaged", err["message"])
+
+    def test_export_to_a_directory_or_unwritable_place(self):
+        h = self.h
+        for path, word in ((h.dir, "folder"), ("/proc/authora-test.authora", "save")):
+            err = h.call("export", path=path, password="Secret#1234")["error"]
+            self.assertEqual(err["code"], "bad_request", path)
+            self.assertIn(word, err["message"])
+
+    def test_disk_errors_on_secret_ops(self):
+        from unittest import mock
+        from authora_helper import server
+        srv = server.Server(mock.Mock(**{"set_pin.side_effect": OSError(28, "No space left on device", "/x/vault.json.tmp"),
+                                         "unlock_password.side_effect": PermissionError(13, "denied", "/x/state.json")}))
+        for op, args in (("setPin", {"pin": "730215"}), ("unlockPassword", {"password": "Secret#1234"})):
+            err = srv.handle(json.dumps({"id": 1, "op": op, **args}))["error"]
+            self.assertEqual(err["code"], "io", op)
+            self.assertNotIn("/x/", err["message"])
+
+    def test_keyring_failure_on_set_pin(self):
+        from unittest import mock
+        from authora_helper import server
+        from authora_helper.keyring import KeyringError
+        srv = server.Server(mock.Mock(**{"set_pin.side_effect": KeyringError("Couldn't give the PIN key to GNOME Keyring.")}))
+        r = srv.handle(json.dumps({"id": 1, "op": "setPin", "pin": "730215"}))
+        self.assertEqual(r["error"]["code"], "keyring")
+        self.assertIn("GNOME Keyring", r["error"]["message"])
+
+
 class ServerRobustness(unittest.TestCase):
     def test_invalid_utf8_and_deep_json_do_not_kill_helper(self):
         h = Helper()

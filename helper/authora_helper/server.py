@@ -16,7 +16,7 @@ from .keyring import KeyringError, MemoryPepperStore, SecretPepperStore
 from .otp import code_period, generate_code, is_counter_based, new_entry, remaining_seconds, validate_secret
 from .qr import QrDecoderMissing, decode_png
 from .state import PinLocked, State, Throttled
-from .vault import PinUnavailable, Vault, VaultLocked, WrongPin
+from .vault import PinUnavailable, Vault, VaultDamaged, VaultLocked, WrongPin
 
 SECRET_FIELDS = {"password", "pin", "old", "new", "entry", "text", "pngBase64"}
 MAX_FILE = 2_000_000
@@ -207,11 +207,16 @@ class Server:
 
     def op_export(self, a):
         path = _str(a, "path")
+        if os.path.isdir(path):
+            raise Fail("bad_request", "That's a folder. Choose a file name to save the backup as.")
         data = self.v.export_backup(_str(a, "password", max_len=1024))
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(data + "\n")
-        os.chmod(path, 0o600)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(data + "\n")
+            os.chmod(path, 0o600)
+        except OSError:
+            raise Fail("bad_request", "Couldn't save the backup there. Choose a folder you can write to.") from None
         return {"path": path}
 
     def op_import(self, a):
@@ -267,6 +272,8 @@ class Server:
             return {"code": "pin_unavailable", "message": str(e)}
         if isinstance(e, WrongPasswordError):
             return {"code": "wrong_password", "message": "Wrong password"}
+        if isinstance(e, VaultDamaged):
+            return {"code": "vault_damaged", "message": str(e)}
         if isinstance(e, VaultLocked):
             return {"code": "locked", "message": str(e)}
         if isinstance(e, UnsupportedEncrypted):
@@ -277,6 +284,9 @@ class Server:
             return {"code": "not_found", "message": "Account not found"}
         if isinstance(e, ValueError) and str(e) in RULE_ERRORS:
             return dict(zip(("code", "message"), RULE_ERRORS[str(e)]))
+        if isinstance(e, OSError) and SECRET_FIELDS & set(req):
+            return {"code": "io", "message": "Couldn't read or write Authora's data files. "
+                                             "Check free disk space and the permissions of ~/.local/share/authora-gnome."}
         if isinstance(e, (ValueError, OSError)) and not (SECRET_FIELDS & set(req)):
             return {"code": "bad_request", "message": str(e)}
         sys.stderr.write(f"authora-helper: {type(e).__name__} in {req.get('op')}\n")
