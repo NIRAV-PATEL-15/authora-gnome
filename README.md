@@ -85,7 +85,7 @@ rm -rf ~/.local/share/authora-gnome   # deletes your vault. Export a backup firs
 ## Daily use
 | To… | Do this |
 |---|---|
-| Open Authora from the keyboard | **Ctrl+Alt+2**, then type your PIN (or search and press Enter to copy). Esc closes |
+| Open Authora from the keyboard | **Ctrl+Shift+1**, then type your PIN (or search and press Enter to copy). Esc closes |
 | Unlock | Click 🛡 and type your PIN |
 | Copy a code | Click the account, or type in search and press Enter |
 | Add an account | ＋ Add → QR from clipboard / Paste a link / Enter manually / Import file |

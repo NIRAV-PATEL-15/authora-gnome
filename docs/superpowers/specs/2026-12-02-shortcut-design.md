@@ -3,7 +3,7 @@
 **Intent:** open Authora from the keyboard. Approved in chat on 2026-12-02. The user uninstalled Authora for VS Code,
 so its Ctrl+Alt+2 no longer conflicts.
 
-- **Default: Ctrl+Alt+2.** It toggles the 🛡 menu.
+- **Default: Ctrl+Shift+1 (the user's choice; originally Ctrl+Alt+2).** It toggles the 🛡 menu.
   - Locked: focus goes straight to the PIN boxes.
   - Unlocked: focus goes to search; Enter copies the first match.
   - Esc closes.

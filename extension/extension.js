@@ -227,7 +227,7 @@ class Extension {
         this._client = new HelperClient(helper);
         this._indicator = new Indicator(this._client);
         Main.panel.addToStatusArea('authora', this._indicator);
-        // Global shortcut (default Ctrl+Alt+2) toggles the menu; views focus the PIN boxes or search on open.
+        // Global shortcut (default Ctrl+Shift+1) toggles the menu; views focus the PIN boxes or search on open.
         this._settings = ExtensionUtils.getSettings();
         Main.wm.addKeybinding('toggle-menu', this._settings, Meta.KeyBindingFlags.NONE,
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP,
