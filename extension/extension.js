@@ -1,0 +1,204 @@
+'use strict';
+// Authora for GNOME: 2FA codes in the top bar. All secrets live in the Python helper.
+const { GObject, St, GLib } = imports.gi;
+const Main = imports.ui.main;
+const PanelMenu = imports.ui.panelMenu;
+const PopupMenu = imports.ui.popupMenu;
+const ExtensionUtils = imports.misc.extensionUtils;
+const Me = ExtensionUtils.getCurrentExtension();
+const ui = Me.imports.ui;
+const { HelperClient } = Me.imports.client;
+const { fadeIn } = Me.imports.anim;
+const { SetupView } = Me.imports.views.setup;
+const { LockedView } = Me.imports.views.locked;
+const { ListView } = Me.imports.views.list;
+const { AddView } = Me.imports.views.add;
+const { SettingsView } = Me.imports.views.settings;
+const { PinSetupView } = Me.imports.views.pinSetup;
+
+const Indicator = GObject.registerClass(
+class AuthoraIndicator extends PanelMenu.Button {
+    _init(client) {
+        super._init(0.0, 'Authora', false);
+        this._client = client;
+        this._view = null;
+        this._lastActivity = Date.now();
+        this._unlocked = false;
+        this._settings = { autoLockMinutes: 15, clipboardClearSeconds: 30 };
+        this._clipTimer = 0;
+
+        this.add_child(ui.icon('authora-symbolic.svg', 16, 'system-status-icon'));
+        this._host = new St.BoxLayout({ vertical: true, style_class: 'authora-menu', x_expand: true });
+        const item = new PopupMenu.PopupBaseMenuItem({ reactive: false, can_focus: false, style_class: 'authora-item' });
+        item.add_child(this._host);
+        this.menu.addMenuItem(item);
+        this.menu.actor.add_style_class_name('authora-popup');
+        this.menu.connect('open-state-changed', (_m, open) => (open ? this._onOpen() : this._onClose()));
+        this.menu.actor.connect('captured-event', () => {
+            this._lastActivity = Date.now();
+            return false;
+        });
+
+        this.ctx = {
+            client,
+            route: () => this._route(),
+            unlocked: opts => this._afterUnlock(opts),
+            showList: () => this._show(new ListView(this.ctx)),
+            showAdd: () => this._show(new AddView(this.ctx)),
+            showSettings: () => this._show(new SettingsView(this.ctx)),
+            lockNow: () => this.lockNow(),
+            copyCode: (code, name) => this._copy(code, name),
+            notify: text => Main.notify('Authora', text),
+            touch: () => (this._lastActivity = Date.now()),
+            settingsChanged: s => (this._settings = s),
+            open: () => this.menu.open(),
+        };
+
+        client.onDied = () => {
+            this._unlocked = false;
+            if (this.menu.isOpen)
+                this._route();
+        };
+        this._idleTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
+            this._checkIdle();
+            return GLib.SOURCE_CONTINUE;
+        });
+        this._sessionId = Main.sessionMode.connect('updated', () => {
+            if (Main.sessionMode.isLocked)
+                this.lockNow();
+        });
+    }
+
+    _show(view) {
+        if (this._view) {
+            this._view.onHide && this._view.onHide();
+            this._view.destroy();
+        }
+        this._view = view;
+        this._host.add_child(view.actor);
+        fadeIn(view.actor);
+        // Focus after the menu has laid out (keyboard goes straight into the PIN boxes / search).
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 30, () => {
+            if (this._view === view && view.onShow)
+                view.onShow();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    async _route() {
+        let st;
+        try {
+            st = await this._client.request('status');
+        } catch (e) {
+            const box = ui.vbox('authora-view');
+            box.add_child(ui.orb('dialog-error-symbolic'));
+            box.add_child(ui.centered(ui.label('Authora could not start', 'authora-title')));
+            box.add_child(ui.centered(ui.label(e.message || 'Check that python3-argon2 is installed.', 'authora-sub')));
+            return this._show({ actor: box, destroy: () => box.destroy() });
+        }
+        this._unlocked = st.state === 'unlocked';
+        if (st.state === 'setup')
+            this._show(new SetupView(this.ctx));
+        else if (st.state === 'locked')
+            this._show(new LockedView(this.ctx, st));
+        else
+            this._show(new ListView(this.ctx));
+        this._client.request('getSettings').then(s => (this._settings = s)).catch(() => {});
+    }
+
+    _afterUnlock({ offerNewPin = false } = {}) {
+        this._unlocked = true;
+        this._lastActivity = Date.now();
+        if (!offerNewPin)
+            return this._show(new ListView(this.ctx));
+        this._show(new PinSetupView(this.ctx, {
+            title: 'Set a new PIN',
+            subtitle: 'You unlocked with your master password. Choose the PIN you\'ll use from now on.',
+            save: pin => this._client.request('setPin', { pin }),
+            onDone: () => {
+                Main.notify('Authora', 'PIN set');
+                this._show(new ListView(this.ctx));
+            },
+            onSkip: () => this._show(new ListView(this.ctx)),
+        }));
+    }
+
+    _onOpen() {
+        this._lastActivity = Date.now();
+        this._route();
+    }
+
+    _onClose() {
+        if (this._view && this._view.onHide)
+            this._view.onHide();
+    }
+
+    _checkIdle() {
+        const mins = this._settings.autoLockMinutes;
+        if (this._unlocked && mins > 0 && Date.now() - this._lastActivity > mins * 60_000)
+            this.lockNow();
+    }
+
+    lockNow() {
+        this._unlocked = false;
+        this._client.request('lock').catch(() => {});
+        if (this.menu.isOpen)
+            this._route();
+    }
+
+    _copy(code, name) {
+        const cb = St.Clipboard.get_default();
+        cb.set_text(St.ClipboardType.CLIPBOARD, code);
+        const secs = this._settings.clipboardClearSeconds;
+        Main.notify('Authora', `Copied ${name} code${secs ? ` · clears in ${secs}s` : ''}`);
+        if (this._clipTimer)
+            GLib.source_remove(this._clipTimer);
+        this._clipTimer = 0;
+        if (secs > 0) {
+            this._clipTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, secs, () => {
+                this._clipTimer = 0;
+                cb.get_text(St.ClipboardType.CLIPBOARD, (_c, text) => {
+                    if (text === code)
+                        cb.set_text(St.ClipboardType.CLIPBOARD, '');
+                });
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
+
+    _onDestroy() {
+        if (this._idleTimer)
+            GLib.source_remove(this._idleTimer);
+        if (this._clipTimer)
+            GLib.source_remove(this._clipTimer);
+        if (this._sessionId)
+            Main.sessionMode.disconnect(this._sessionId);
+        if (this._view)
+            this._view.destroy();
+        this._view = null;
+        super._onDestroy();
+    }
+});
+
+class Extension {
+    enable() {
+        const helper = Me.dir.get_child('helper').get_child('authora-helper').get_path();
+        this._client = new HelperClient(helper);
+        this._indicator = new Indicator(this._client);
+        Main.panel.addToStatusArea('authora', this._indicator);
+    }
+
+    disable() {
+        // Lock and stop the helper: nothing stays decrypted when the extension is off or the screen locks.
+        if (this._indicator)
+            this._indicator.destroy();
+        this._indicator = null;
+        if (this._client)
+            this._client.destroy();
+        this._client = null;
+    }
+}
+
+function init() {
+    return new Extension();
+}

@@ -1,0 +1,83 @@
+/* Authora for GNOME — dark, rounded, matching the approved mockup. */
+.authora-popup .popup-menu-content { padding: 6px; border-radius: 14px; }
+.authora-item { padding: 0; }
+.authora-item:hover, .authora-item:focus, .authora-item:active { background-color: transparent; }
+.authora-menu { width: 340px; padding: 6px; }
+.authora-view { spacing: 8px; }
+.authora-stack { spacing: 8px; }
+
+.authora-title { font-size: 15px; font-weight: bold; text-align: center; padding-top: 2px; }
+.authora-sub { font-size: 12.5px; color: #a8a8a8; text-align: center; }
+.authora-step { font-size: 12px; color: #78aeed; font-weight: bold; }
+.authora-msg { font-size: 12.5px; color: #ff7b7b; min-height: 16px; text-align: center; }
+.authora-warn { font-size: 12px; color: #f6d32d; }
+.authora-brand { color: #3584e4; padding: 6px 0 2px 0; }
+
+.authora-orb {
+  width: 56px; height: 56px; border-radius: 28px; margin: 4px 0;
+  background-gradient-direction: vertical; background-gradient-start: #3584e4; background-gradient-end: #613583;
+  color: #fff;
+}
+
+.authora-pin { spacing: 7px; padding: 10px 0 4px 0; }
+.authora-pin-box {
+  width: 38px; height: 46px; border-radius: 10px; padding: 0;
+  background-color: #1f1f1f; border: 2px solid transparent; color: #fff;
+  font-size: 20px; font-weight: bold; caret-color: #3584e4;
+  transition-duration: 120ms;
+}
+.authora-pin-box:focus { border-color: #3584e4; background-color: #262626; }
+.authora-pin-box.filled { border-color: rgba(53,132,228,0.55); }
+.authora-pin-box.ok { border-color: #33d17a; }
+.authora-pin-box.disabled { color: #666; background-color: #1a1a1a; }
+
+.authora-entry {
+  background-color: #1f1f1f; border: 2px solid transparent; border-radius: 10px; padding: 7px 10px; color: #fff;
+  caret-color: #3584e4; selection-background-color: #3584e4;
+}
+.authora-entry:focus { border-color: #3584e4; }
+.authora-search { margin-bottom: 2px; }
+
+.authora-rules { spacing: 2px; padding: 2px 4px; }
+.authora-rule { font-size: 12.5px; color: #a8a8a8; }
+.authora-rule.ok { color: #33d17a; }
+
+.authora-btn {
+  border-radius: 10px; padding: 8px 14px; background-color: #3a3a3a; color: #eee; font-weight: bold;
+  transition-duration: 120ms;
+}
+.authora-btn:hover { background-color: #4a4a4a; }
+.authora-btn.primary { background-color: #3584e4; color: #fff; }
+.authora-btn.primary:hover { background-color: #4a94ee; }
+.authora-btn.danger { background-color: rgba(224,27,36,0.25); color: #ff7b7b; }
+.authora-btn.disabled { background-color: #2a2a2a; color: #777; }
+.authora-btn.small { padding: 5px 10px; font-size: 12.5px; }
+.authora-link { color: #78aeed; font-size: 12.5px; padding: 5px 8px; border-radius: 8px; }
+.authora-link:hover { background-color: #3a3a3a; }
+.authora-link.muted { color: #a8a8a8; }
+.authora-back { padding: 2px 6px; }
+
+.authora-scroll { max-height: 330px; }
+.authora-list { spacing: 2px; }
+.authora-row { border-radius: 10px; padding: 8px; transition-duration: 120ms; }
+.authora-row:hover, .authora-row:focus { background-color: #454545; }
+.authora-row:active { background-color: #505050; }
+.authora-row.copied { background-color: rgba(38,162,105,0.85); }
+.authora-row-line { spacing: 10px; }
+.authora-menu-line { spacing: 12px; }
+.authora-avatar { width: 34px; height: 34px; border-radius: 10px; }
+.authora-avatar-text { color: #fff; font-weight: 800; font-size: 15px; text-align: center; }
+.authora-meta { spacing: 1px; }
+.authora-issuer { font-weight: bold; font-size: 13.5px; }
+.authora-account { color: #a8a8a8; font-size: 12px; }
+.authora-code { font-family: monospace; font-size: 19px; font-weight: bold; color: #fff; }
+.authora-mini { border-radius: 8px; padding: 2px 8px; font-size: 16px; color: #78aeed; }
+.authora-mini:hover { background-color: #3a3a3a; }
+.authora-tools { spacing: 6px; padding: 2px 8px 8px 52px; }
+.authora-adv { spacing: 6px; }
+.authora-setting { spacing: 10px; padding: 6px 4px; }
+
+.authora-sep { height: 1px; background-color: #444; margin: 4px 4px; }
+.authora-actions { spacing: 4px; }
+.authora-act { border-radius: 10px; padding: 8px; color: #ddd; font-size: 13px; }
+.authora-act:hover { background-color: #454545; }
