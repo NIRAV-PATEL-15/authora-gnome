@@ -6,6 +6,7 @@ import base64
 import binascii
 import json
 import os
+import stat
 import sys
 import time
 
@@ -35,6 +36,30 @@ def _str(args, key, required=True, max_len=4096):
     if not isinstance(v, str) or len(v) > max_len:
         raise Fail("bad_request", f"'{key}' must be a string")
     return v
+
+
+def _read_backup(path) -> bytes:
+    """A regular file of at most MAX_FILE bytes. Non-blocking open and an fstat check, so a FIFO, a device
+    or a symlink to /dev/zero is refused instead of hanging the helper or filling its memory."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        raise Fail("bad_request", "Couldn't open that file") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Fail("bad_request", "That isn't a regular file")
+        chunks, size = [], 0
+        while size <= MAX_FILE:
+            chunk = os.read(fd, MAX_FILE + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    finally:
+        os.close(fd)
+    if size > MAX_FILE:
+        raise Fail("bad_request", "That file is too large to be a backup")
+    return b"".join(chunks)
 
 
 def now_ms():
@@ -169,10 +194,7 @@ class Server:
         path = _str(a, "path")
         password = _str(a, "password", required=False, max_len=1024)
         self.v.entries()
-        if os.path.getsize(path) > MAX_FILE:
-            raise Fail("bad_request", "That file is too large to be a backup")
-        with open(path, encoding="utf-8", errors="replace") as f:
-            r = import_any(f.read(), password)
+        r = import_any(_read_backup(path).decode("utf-8", errors="replace"), password)
         if r.needs_password:
             raise Fail("needs_password", "This backup is encrypted")
         if not r.entries and not r.failed:

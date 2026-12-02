@@ -160,6 +160,41 @@ class Limits(unittest.TestCase):
         self.assertEqual(h.call("addUri", text=URI)["error"]["code"], "too_many")
 
 
+class ImportSpecialFiles(unittest.TestCase):
+    def setUp(self):
+        self.h = Helper()
+        self.h.ok("setup", password="Secret#1", pin="482913")
+
+    def tearDown(self):
+        self.h.p.kill()
+        self.h.close()
+
+    def _import_within(self, path, seconds=1.0):
+        import threading
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("r", self.h.call("import", path=path)), daemon=True)
+        t.start()
+        t.join(seconds)
+        self.assertIn("r", out, "helper did not answer in time")
+        return out["r"]
+
+    def test_fifo_is_refused(self):
+        fifo = os.path.join(self.h.dir, "backup.json")
+        os.mkfifo(fifo)
+        self.assertEqual(self._import_within(fifo)["error"]["code"], "bad_request")
+
+    def test_symlink_to_dev_zero_is_refused(self):
+        link = os.path.join(self.h.dir, "backup2.json")
+        os.symlink("/dev/zero", link)
+        self.assertEqual(self._import_within(link)["error"]["code"], "bad_request")
+
+    def test_oversized_regular_file_is_refused(self):
+        big = os.path.join(self.h.dir, "big.json")
+        with open(big, "wb") as f:
+            f.write(b" " * 2_000_001)
+        self.assertEqual(self._import_within(big)["error"]["code"], "bad_request")
+
+
 class ServerRobustness(unittest.TestCase):
     def test_invalid_utf8_and_deep_json_do_not_kill_helper(self):
         h = Helper()
