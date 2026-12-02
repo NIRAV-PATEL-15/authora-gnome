@@ -6,6 +6,9 @@ const ui = Me.imports.ui;
 const { Ring } = Me.imports.ring;
 const { flip, fadeIn } = Me.imports.anim;
 
+// Rendering thousands of rows would stall the shell; search narrows the rest.
+const MAX_ROWS = 200;
+
 function hue(s) {
     let x = 0;
     for (const c of s)
@@ -56,13 +59,15 @@ var ListView = class ListView {
         this._scroll = new St.ScrollView({ style_class: 'authora-scroll', hscrollbar_policy: St.PolicyType.NEVER,
             vscrollbar_policy: St.PolicyType.AUTOMATIC, overlay_scrollbars: true, x_expand: true });
         this._scroll.add_actor(this._list);
+        this._more = ui.centered(ui.label('', 'authora-sub'));
+        this._more.visible = false;
         this._empty = ui.centered(ui.label('No accounts yet. Click Add to scan a QR or paste a link.', 'authora-sub'));
 
         const actions = ui.hbox('authora-actions');
         actions.add_child(ui.button('＋  Add', 'authora-act', () => this._ctx.showAdd(), { x_expand: true }));
         actions.add_child(ui.button('🔒  Lock', 'authora-act', () => this._ctx.lockNow(), { x_expand: true }));
         actions.add_child(ui.button('⚙  Settings', 'authora-act', () => this._ctx.showSettings(), { x_expand: true }));
-        [this._search, this._scroll, this._empty, new St.Widget({ style_class: 'authora-sep', x_expand: true }), actions]
+        [this._search, this._scroll, this._more, this._empty, new St.Widget({ style_class: 'authora-sep', x_expand: true }), actions]
             .forEach(a => this.actor.add_child(a));
         this._load();
     }
@@ -87,7 +92,8 @@ var ListView = class ListView {
     }
 
     _render(before = null) {
-        const vis = this._visible();
+        const matching = this._visible();
+        const vis = matching.slice(0, MAX_ROWS);
         const keep = new Set(vis.map(e => e.id));
         for (const [id, row] of this._rows) {
             if (!keep.has(id)) {
@@ -113,6 +119,9 @@ var ListView = class ListView {
             }
             row.entry = e;
         });
+        this._more.visible = matching.length > MAX_ROWS;
+        if (this._more.visible)
+            this._more.text = `Showing ${MAX_ROWS} of ${matching.length} — search to find more`;
         this._empty.visible = this._entries.length === 0;
         this._scroll.visible = vis.length > 0;
         this._tick();

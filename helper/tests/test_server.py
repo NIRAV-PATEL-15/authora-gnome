@@ -127,6 +127,39 @@ class Server(unittest.TestCase):
         h.ok("unlockPin", pin="730215")
 
 
+class Limits(unittest.TestCase):
+    def setUp(self):
+        self.h = Helper()
+        self.h.ok("setup", password="Secret#1", pin="482913")
+
+    def tearDown(self):
+        self.h.close()
+
+    def _lines(self, n, start=0):
+        from authora_helper.b32 import b32encode
+        return "".join(f"otpauth://totp/A{i}?secret={b32encode(i.to_bytes(5, 'big')).rstrip('=')}\n"
+                       for i in range(start, start + n))
+
+    def test_import_over_entry_cap_adds_nothing(self):
+        h = self.h
+        h.ok("addUri", text=URI)
+        path = os.path.join(h.dir, "many.txt")
+        with open(path, "w") as f:
+            f.write(self._lines(1000))
+        err = h.call("import", path=path)["error"]
+        self.assertEqual(err["code"], "too_many")
+        self.assertIn("1000", err["message"])
+        self.assertEqual(len(h.ok("list")["entries"]), 1)
+
+    def test_import_up_to_entry_cap_is_allowed(self):
+        h = self.h
+        path = os.path.join(h.dir, "many.txt")
+        with open(path, "w") as f:
+            f.write(self._lines(1000))
+        self.assertEqual(h.ok("import", path=path)["added"], 1000)
+        self.assertEqual(h.call("addUri", text=URI)["error"]["code"], "too_many")
+
+
 class ServerRobustness(unittest.TestCase):
     def test_invalid_utf8_and_deep_json_do_not_kill_helper(self):
         h = Helper()

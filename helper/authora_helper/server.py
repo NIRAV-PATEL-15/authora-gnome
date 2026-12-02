@@ -19,6 +19,7 @@ from .vault import PinUnavailable, Vault, VaultLocked, WrongPin
 
 SECRET_FIELDS = {"password", "pin", "old", "new", "entry", "text", "pngBase64"}
 MAX_FILE = 2_000_000
+MAX_ENTRIES = 1000  # keeps every `list` reply and the shell's account list a sane size
 
 
 class Fail(Exception):
@@ -56,7 +57,10 @@ class Server:
                 "remaining": None if cb else remaining_seconds(code_period(e), now)}
 
     def _add(self, entries, failed=0):
-        added, dup = dedupe(self.v.entries(), entries)
+        existing = self.v.entries()
+        added, dup = dedupe(existing, entries)
+        if len(existing) + len(added) > MAX_ENTRIES:
+            raise Fail("too_many", f"A vault can hold at most {MAX_ENTRIES} accounts")
         if added:
             self.v.add(*added)
         return {"added": len(added), "duplicates": dup, "failed": failed}
