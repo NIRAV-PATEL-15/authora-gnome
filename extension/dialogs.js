@@ -23,8 +23,13 @@ function _zenity(args) {
         }
         let proc;
         try {
-            proc = Gio.Subprocess.new([bin, '--file-selection', ...args],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            // Start zenity with the same environment GNOME uses to launch apps, so it gets the right
+            // WAYLAND_DISPLAY / DISPLAY on both Wayland and X11 (the shell's own environment may lack them).
+            const launcher = new Gio.SubprocessLauncher({
+                flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
+            });
+            launcher.set_environ(global.create_app_launch_context(0, -1).get_environment());
+            proc = launcher.spawnv([bin, '--file-selection', ...args]);
         } catch (e) {
             logError(e, 'Authora: zenity unavailable');
             resolve(null);

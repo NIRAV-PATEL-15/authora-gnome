@@ -20,9 +20,10 @@ vaults, but each can import the other's encrypted backup.
 - **Locks itself** after a period without use (15 min by default), whenever the screen locks, and when GNOME restarts.
 
 ## Requirements
-- **GNOME Shell 42 on X11.** This is Ubuntu 22.04 with the "Ubuntu on Xorg" session.
-  - Check with `gnome-shell --version` and `echo $XDG_SESSION_TYPE`.
-  - Newer GNOME versions (43+) and Wayland are not supported yet.
+- **GNOME Shell 42, on Wayland or X11.** This is Ubuntu 22.04, with either the default "Ubuntu" (Wayland) session
+  or "Ubuntu on Xorg".
+  - Check with `gnome-shell --version`; `echo $XDG_SESSION_TYPE` tells you which session you're in.
+  - Newer GNOME versions (43+, e.g. Ubuntu 24.04) are not supported yet.
 - Python 3 with `argon2`, `cryptography` and PyGObject, plus `zenity` for file dialogs. On Ubuntu:
 
   ```bash
@@ -45,7 +46,9 @@ make install
 ```
 
 Then:
-1. Restart GNOME Shell: press **Alt+F2**, type **`r`**, press **Enter**. Your windows stay open.
+1. Load it into GNOME Shell:
+   - **Wayland** (Ubuntu's default): log out and log back in.
+   - **X11** ("Ubuntu on Xorg"): press **Alt+F2**, type **`r`**, press **Enter**. Your windows stay open.
 2. Enable the extension. You can also use the Extensions app.
 
    ```bash
@@ -61,9 +64,9 @@ The 🛡 icon appears in the top bar.
 gnome-extensions install --force authora@niravpatel15.zip
 ```
 
-Restart GNOME Shell (Alt+F2 → `r`) and enable it as above.
+Load it (Wayland: log out and back in; X11: Alt+F2 → `r`) and enable it as above.
 
-**Update:** `git pull && make install`, then Alt+F2 → `r`.
+**Update:** `git pull && make install`, then log out and back in (Wayland) or Alt+F2 → `r` (X11).
 
 **Uninstall:**
 ```bash
@@ -138,7 +141,7 @@ slowed down (5 s, doubling up to 5 min; after 20 wrong in a row, one try per hou
 - There's **no recovery** if you forget both the PIN and the master password. Keep an exported backup.
 
 ## Troubleshooting
-- **No 🛡 icon after enabling:** restart GNOME Shell (Alt+F2 → `r`). Then check
+- **No 🛡 icon after enabling:** load the new code: log out and back in on Wayland, or Alt+F2 → `r` on X11. Then check
   `gnome-extensions info authora@niravpatel15` and the logs:
   `journalctl --user -b -o cat /usr/bin/gnome-shell | grep -i authora`.
 - **"Authora could not start":** install `python3-argon2` (see Requirements), then reopen the menu.
@@ -151,7 +154,8 @@ slowed down (5 s, doubling up to 5 min; after 20 wrong in a row, one try per hou
 make test        # helper unit tests (python3 -m unittest)
 make test-gjs    # runs the real extension client against the real helper under gjs
 make check       # JavaScript syntax check
-make install     # copy into ~/.local/share/gnome-shell/extensions, then Alt+F2 → r
+make install     # copy into ~/.local/share/gnome-shell/extensions (then log out/in, or Alt+F2 → r on X11)
+make test-wayland # load the extension in a hidden Wayland-only GNOME Shell sandbox and check it enables cleanly
 make zip         # build build/authora@niravpatel15.zip for a release
 ```
 

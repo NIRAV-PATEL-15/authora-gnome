@@ -68,7 +68,7 @@ It is a separate project from the VS Code extension. It has its own vault and is
     *(designer's call)*.
 
 ## Non-goals
-- Wayland, GNOME 43+/45+ (ES-module API), publishing on extensions.gnome.org.
+- GNOME 43+/45+ (ES-module API), publishing on extensions.gnome.org. (Wayland on GNOME 42 is supported since 1.1.0: nothing in the code is X11-specific; `make test-wayland` loads it in a headless Wayland-only shell.)
 - Sharing or syncing with the VS Code Authora vault. It can be *imported* once from an Authora backup file.
 - Cloud backup, autofill, a global keyboard shortcut, a preferences window (`prefs.js`).
 
