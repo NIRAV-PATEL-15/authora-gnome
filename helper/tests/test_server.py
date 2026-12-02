@@ -195,6 +195,41 @@ class ImportSpecialFiles(unittest.TestCase):
         self.assertEqual(self._import_within(big)["error"]["code"], "bad_request")
 
 
+class DataDir(unittest.TestCase):
+    def _build(self, path):
+        from unittest import mock
+        from authora_helper import server
+        env = {"AUTHORA_DATA_DIR": path, "AUTHORA_MEMORY_KEYRING": "1", "AUTHORA_TESTING": "1"}
+        with mock.patch.dict(os.environ, env):
+            return server.build_vault()
+
+    def test_lax_existing_dir_is_tightened(self):
+        d = tempfile.mkdtemp()
+        os.chmod(d, 0o777)
+        self._build(d)
+        self.assertEqual(os.stat(d).st_mode & 0o777, 0o700)
+
+    def test_symlinked_dir_is_refused(self):
+        from authora_helper.server import DataDirError
+        real = tempfile.mkdtemp()
+        link = os.path.join(tempfile.mkdtemp(), "authora-gnome")
+        os.symlink(real, link)
+        with self.assertRaises(DataDirError):
+            self._build(link)
+
+    def test_refused_dir_is_reported_on_every_request(self):
+        real = tempfile.mkdtemp()
+        link = os.path.join(tempfile.mkdtemp(), "authora-gnome")
+        os.symlink(real, link)
+        env = dict(os.environ, AUTHORA_DATA_DIR=link, AUTHORA_MEMORY_KEYRING="1", AUTHORA_TESTING="1")
+        p = subprocess.run([HELPER], input='{"id": 1, "op": "status"}\n', capture_output=True, text=True,
+                           env=env, timeout=20)
+        r = json.loads(p.stdout.splitlines()[0])
+        self.assertEqual((r["id"], r["ok"], r["error"]["code"]), (1, False, "data_dir"))
+        self.assertIn(link, r["error"]["message"])
+        self.assertEqual(os.listdir(real), [])
+
+
 class ServerRobustness(unittest.TestCase):
     def test_invalid_utf8_and_deep_json_do_not_kill_helper(self):
         h = Helper()

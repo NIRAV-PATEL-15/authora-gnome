@@ -261,18 +261,52 @@ class Server:
         return {"code": "internal", "message": "Something went wrong"}
 
 
+class DataDirError(Exception):
+    """The data directory isn't safe to keep the vault in."""
+
+
+def _private_dir(path: str) -> None:
+    """Create the data directory 0700, or check an existing one: a real directory (not a symlink) owned by us,
+    tightened to 0700 if group/other can reach it."""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise DataDirError(f"Refusing to use {path}: it must be a real directory (not a symlink) owned by you")
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        os.chmod(path, 0o700)
+
+
 def build_vault() -> Vault:
     data = os.environ.get("AUTHORA_DATA_DIR") or os.path.join(
         os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "authora-gnome")
-    os.makedirs(data, mode=0o700, exist_ok=True)
+    _private_dir(data)
     pepper = MemoryPepperStore() if os.environ.get("AUTHORA_MEMORY_KEYRING") == "1" else SecretPepperStore()
     cost = FAST_KDF if os.environ.get("AUTHORA_FAST_KDF") == "1" else None
     return Vault(data, pepper, State(os.path.join(data, "state.json")), cost=cost)
 
 
+class Refusing:
+    """Stands in for the server when the vault can't be opened safely: every request gets the reason."""
+
+    def __init__(self, error: Exception):
+        self.error = {"code": "data_dir", "message": str(error)}
+
+    def handle(self, line: str) -> dict:
+        try:
+            req = json.loads(line)
+        except (ValueError, RecursionError):
+            req = None
+        rid = req.get("id") if isinstance(req, dict) and isinstance(req.get("id"), int) else None
+        return {"id": rid, "ok": False, "error": self.error}
+
+
 def main():
     os.umask(0o077)
-    server = Server(build_vault())
+    try:
+        server = Server(build_vault())
+    except DataDirError as e:
+        sys.stderr.write(f"authora-helper: {e}\n")
+        server = Refusing(e)
     for raw in sys.stdin.buffer:
         line = raw.decode("utf-8", errors="replace")
         if not line.strip():
