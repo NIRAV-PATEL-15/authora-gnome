@@ -34,7 +34,7 @@ const assert = (ok, msg) => { if (!ok) throw new Error(`FAIL: ${msg}`); print(`o
         // Fire several requests at once: replies must match their requests.
         const [s1, s2] = await Promise.all([c.request('status'), c.request('getSettings')]);
         assert(s1.state === 'setup' && s2.autoLockMinutes === 15, 'parallel requests matched');
-        await c.request('setup', { password: 'Secret#1', pin: '482913' });
+        await c.request('setup', { password: 'Secret#1234', pin: '482913' });
         await c.request('addUri', { text: 'otpauth://totp/GitHub:me?secret=JBSWY3DPEHPK3PXP&issuer=GitHub' });
         const { entries } = await c.request('list');
         assert(entries.length === 1 && /^\d{6}$/.test(entries[0].code), 'list returns codes');

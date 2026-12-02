@@ -20,8 +20,9 @@ It is a separate project from the VS Code extension. It has its own vault and is
 1. **Top-bar indicator:** a shield icon in the panel's right area. Clicking it opens a drop-down (~340 px wide), matching the
    approved mockup (`authora/.superpowers/brainstorm/*/content/gnome-topbar.html`).
 2. **First run, once:**
-   - (a) **Create a master password**, used only for recovery. Rules: ≥6 characters, at least one capital, one small letter, one
-     digit and one symbol (any non-alphanumeric). A live checklist ticks each rule. The password is typed twice, and
+   - (a) **Create a master password**, used only for recovery. Rules: ≥10 characters, at least one capital, one small letter, one
+     digit and one symbol (any non-alphanumeric); not a common password (`rules.py` COMMON_WORDS) and not containing the PIN.
+     These apply to new passwords only (setup, change); an existing shorter password keeps unlocking. A live checklist ticks each rule. The password is typed twice, and
      **Continue** is enabled only when all rules pass and both entries match.
    - (b) **Choose a 6-digit PIN**, then confirm it in six boxes. It saves automatically on a match. Weak PINs are rejected with
      "Too easy to guess" (same rule as the VS Code version: all digits the same, straight runs, `ababab`/`abcabc`/`aabbcc`).

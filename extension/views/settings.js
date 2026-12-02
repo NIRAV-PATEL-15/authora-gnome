@@ -140,7 +140,7 @@ var SettingsView = class SettingsView {
         const msg = ui.centered(ui.label('', 'authora-msg'));
         const update = () => {
             const miss = PASSWORD_RULES.filter(([, , t]) => !t(nw.text)).map(([, text]) => text.toLowerCase());
-            rules.text = nw.text ? (miss.length ? `Needs: ${miss.join(', ')}` : '✓ Strong enough') : '6+ characters with a capital, small letter, digit and symbol';
+            rules.text = nw.text ? (miss.length ? `Needs: ${miss.join(', ')}` : '✓ Strong enough') : '10+ characters with a capital, small letter, digit and symbol';
         };
         nw.clutter_text.connect('text-changed', update);
         update();

@@ -115,6 +115,16 @@ class Vault:
         return self._wrap(pin.encode() + pepper, dek)
 
     @staticmethod
+    def _check_password(password, pin=None):
+        problems = password_problems(password, pin)
+        if "pin" in problems:
+            raise ValueError("password_pin")
+        if problems == ["common"]:
+            raise ValueError("password_common")
+        if problems:
+            raise ValueError("password_rules")
+
+    @staticmethod
     def _check_pin(pin):
         if not is_pin_format(pin):
             raise ValueError("pin_format")
@@ -125,9 +135,8 @@ class Vault:
     def setup(self, password: str, pin: str) -> None:
         if self.exists():
             raise ValueError("exists")
-        if password_problems(password):
-            raise ValueError("password_rules")
         self._check_pin(pin)
+        self._check_password(password, pin)
         dek = os.urandom(32)
         doc = {"v": 1, "master": self._wrap(password_bytes(password), dek), "pin": self._new_pin_slot(pin, dek)}
         self._dek, self._entries = dek, []
@@ -270,8 +279,7 @@ class Vault:
     def change_password(self, old: str, new: str) -> None:
         self._need()
         self._verify_master(old)
-        if password_problems(new):
-            raise ValueError("password_rules")
+        self._check_password(new)
         doc = self._read()
         doc["master"] = self._wrap(password_bytes(new), self._dek)
         self._write(doc)

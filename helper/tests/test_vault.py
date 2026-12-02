@@ -10,7 +10,7 @@ from authora_helper.otp import new_entry
 from authora_helper.state import PIN_LOCK_MS, PinLocked, State
 from authora_helper.vault import PinUnavailable, Vault, WrongPin
 
-PW, PIN = "Secret#1", "482913"
+PW, PIN = "Secret#1234", "482913"
 SECRET = "JBSWY3DPEHPK3PXP"
 
 
@@ -113,6 +113,27 @@ class VaultTests(unittest.TestCase):
             with open(os.path.join(self.dir, name)) as f:
                 self.assertIsNone(json.load(f)["pin"], name)
 
+    def test_password_policy_on_setup_and_change_only(self):
+        for bad in ("Short#1a", "Password123!", "Tiger#482913x"):
+            with self.assertRaises(ValueError, msg=bad):
+                Vault(tempfile.mkdtemp(), MemoryPepperStore(), State(os.path.join(tempfile.mkdtemp(), "s.json")),
+                      cost=FAST_KDF).setup(bad, PIN)
+        self.setup_vault()
+        self.v.unlock_password(PW)
+        with self.assertRaises(ValueError):
+            self.v.change_password(PW, "Short#1a")
+
+    def test_existing_short_password_still_unlocks(self):
+        from authora_helper.crypto import password_bytes
+        self.setup_vault()
+        self.v.unlock_password(PW)
+        doc = self.v._read()
+        doc["master"] = self.v._wrap(password_bytes("Ab1!xy"), self.v._dek)  # set under the old 6-char rules
+        self.v._write(doc)
+        self.v.lock()
+        self.v.unlock_password("Ab1!xy")
+        self.assertTrue(self.v.is_unlocked)
+
     def test_correct_pin_resets_failures(self):
         self.setup_vault()
         self.wrong(); self.wrong()
@@ -150,13 +171,13 @@ class VaultTests(unittest.TestCase):
         self.v.unlock_pin(PIN)
         before = json.load(open(os.path.join(self.dir, "vault.json")))["data"]["ct"]
         self.v.set_pin("730215")
-        self.v.change_password(PW, "Better#2")
+        self.v.change_password(PW, "Better#2345")
         after = json.load(open(os.path.join(self.dir, "vault.json")))["data"]["ct"]
         self.assertEqual(before, after)
         self.v.lock()
         self.v.unlock_pin("730215")
         self.v.lock()
-        self.v.unlock_password("Better#2")
+        self.v.unlock_password("Better#2345")
         with self.assertRaises(WrongPasswordError):
             self.v.change_password(PW, "Other#33")
 
@@ -213,7 +234,7 @@ class ReviewFixes(VaultTests):
     def test_old_master_password_does_not_open_bak_after_change(self):
         self.setup_vault()
         self.v.unlock_pin(PIN)
-        self.v.change_password(PW, "Better#2")
+        self.v.change_password(PW, "Better#2345")
         bak = json.load(open(os.path.join(self.dir, "vault.json.bak")))
         from authora_helper.crypto import derive_key, decrypt, password_bytes
         with self.assertRaises(WrongPasswordError):
@@ -225,6 +246,6 @@ class ReviewFixes(VaultTests):
         from authora_helper.state import Throttled
         for _ in range(3):
             with self.assertRaises(WrongPasswordError):
-                self.v.change_password("Guess#123", "Better#2")
+                self.v.change_password("Guess#123", "Better#2345")
         with self.assertRaises(Throttled):
             self.v.export_backup(PW)

@@ -73,7 +73,8 @@ rm -rf ~/.local/share/authora-gnome   # deletes your vault. Export a backup firs
 ```
 
 ## First run
-1. **Create a master password.** It needs 6+ characters with a capital letter, a small letter, a digit and a symbol.
+1. **Create a master password.** It needs 10+ characters with a capital letter, a small letter, a digit and a symbol,
+   and it can't be a common password (like `Password123!`) or contain your PIN.
    It's your recovery key and there is **no way to reset it**.
 2. **Choose a 6-digit PIN** and type it again to confirm. Easy PINs like `123456` or `111111` are refused.
 3. **Export a backup** (⚙ Settings → Backup → Export) and keep it somewhere safe.

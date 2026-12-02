@@ -23,6 +23,16 @@ MAX_FILE = 2_000_000
 MAX_ENTRIES = 1000  # keeps every `list` reply and the shell's account list a sane size
 
 
+RULE_ERRORS = {
+    "password_rules": ("password_rules", "Password doesn't meet the rules"),
+    "password_common": ("password_rules", "That password is too common"),
+    "password_pin": ("password_rules", "Your master password can't contain your PIN"),
+    "pin_format": ("pin_format", "PIN must be 6 digits"),
+    "weak_pin": ("weak_pin", "Too easy to guess"),
+    "exists": ("bad_request", "A vault already exists"),
+}
+
+
 class Fail(Exception):
     def __init__(self, code, message, **extra):
         super().__init__(message)
@@ -264,10 +274,8 @@ class Server:
             return {"code": "keyring", "message": str(e)}
         if isinstance(e, KeyError):
             return {"code": "not_found", "message": "Account not found"}
-        if isinstance(e, ValueError) and str(e) in ("password_rules", "pin_format", "weak_pin", "exists"):
-            msg = {"password_rules": "Password doesn't meet the rules", "pin_format": "PIN must be 6 digits",
-                   "weak_pin": "Too easy to guess", "exists": "A vault already exists"}[str(e)]
-            return {"code": str(e) if str(e) != "exists" else "bad_request", "message": msg}
+        if isinstance(e, ValueError) and str(e) in RULE_ERRORS:
+            return dict(zip(("code", "message"), RULE_ERRORS[str(e)]))
         if isinstance(e, (ValueError, OSError)) and not (SECRET_FIELDS & set(req)):
             return {"code": "bad_request", "message": str(e)}
         sys.stderr.write(f"authora-helper: {type(e).__name__} in {req.get('op')}\n")

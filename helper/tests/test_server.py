@@ -55,7 +55,13 @@ class Server(unittest.TestCase):
         self.assertEqual(h.ok("status")["state"], "setup")
         r = h.call("setup", password="weak", pin="482913")
         self.assertEqual(r["error"]["code"], "password_rules")
-        h.ok("setup", password="Secret#1", pin="482913")
+        r = h.call("setup", password="Short#1a", pin="482913")
+        self.assertEqual(r["error"]["code"], "password_rules")
+        r = h.call("setup", password="Password123!", pin="482913")
+        self.assertEqual(r["error"], {"code": "password_rules", "message": "That password is too common"})
+        r = h.call("setup", password="Tiger#482913x", pin="482913")
+        self.assertEqual(r["error"], {"code": "password_rules", "message": "Your master password can't contain your PIN"})
+        h.ok("setup", password="Secret#1234", pin="482913")
         st = h.ok("status")
         self.assertEqual((st["state"], st["pin"]["available"]), ("unlocked", True))
         self.assertEqual(h.ok("list")["entries"], [])
@@ -74,7 +80,7 @@ class Server(unittest.TestCase):
         self.assertEqual(locked["code"], "pin_locked")
         self.assertGreater(locked["waitMs"], 0)
         self.assertGreater(h.ok("status")["pin"]["lockedMs"], 0)
-        h.ok("unlockPassword", password="Secret#1")
+        h.ok("unlockPassword", password="Secret#1234")
         self.assertEqual(h.ok("status")["pin"]["failures"], 0)
 
     def test_bad_lines_do_not_kill_helper(self):
@@ -87,7 +93,7 @@ class Server(unittest.TestCase):
 
     def test_qr_import_export_settings(self):
         h = self.h
-        h.ok("setup", password="Secret#1", pin="482913")
+        h.ok("setup", password="Secret#1234", pin="482913")
         png = base64.b64encode(open(os.path.join(FIX, "qr-otpauth.png"), "rb").read()).decode()
         self.assertEqual(h.ok("addQr", pngBase64=png)["added"], 1)
         self.assertEqual(h.call("addQr", pngBase64=base64.b64encode(b"x").decode())["error"]["code"], "no_qr")
@@ -97,7 +103,7 @@ class Server(unittest.TestCase):
         self.assertEqual(h.ok("import", path=backup, password="Fixture#1")["added"], 6)
         out = os.path.join(h.dir, "out.authora")
         self.assertEqual(h.call("export", path=out, password="Wrong#999")["error"]["code"], "wrong_password")
-        h.ok("export", path=out, password="Secret#1")
+        h.ok("export", path=out, password="Secret#1234")
         self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
         self.assertEqual(h.ok("getSettings"), {"autoLockMinutes": 15, "clipboardClearSeconds": 30})
         h.ok("setSetting", key="autoLockMinutes", value=5)
@@ -106,7 +112,7 @@ class Server(unittest.TestCase):
 
     def test_entry_ops_and_manual(self):
         h = self.h
-        h.ok("setup", password="Secret#1", pin="482913")
+        h.ok("setup", password="Secret#1234", pin="482913")
         r = h.ok("addManual", entry={"issuer": "Bank", "account": "card", "secret": "JBSWY3DPEHPK3PXP", "type": "hotp"})
         self.assertEqual(r["added"], 1)
         self.assertEqual(h.call("addManual", entry={"issuer": "X", "secret": "!!!"})["error"]["code"], "bad_request")
@@ -123,7 +129,7 @@ class Server(unittest.TestCase):
         self.assertEqual(h.ok("list")["entries"], [])
         self.assertEqual(h.call("setPin", pin="123456")["error"]["code"], "weak_pin")
         h.ok("setPin", pin="730215")
-        h.ok("changePassword", old="Secret#1", new="Better#2")
+        h.ok("changePassword", old="Secret#1234", new="Better#2345")
         h.ok("lock")
         h.ok("unlockPin", pin="730215")
 
@@ -131,7 +137,7 @@ class Server(unittest.TestCase):
 class Limits(unittest.TestCase):
     def setUp(self):
         self.h = Helper()
-        self.h.ok("setup", password="Secret#1", pin="482913")
+        self.h.ok("setup", password="Secret#1234", pin="482913")
 
     def tearDown(self):
         self.h.close()
@@ -164,7 +170,7 @@ class Limits(unittest.TestCase):
 class ImportSpecialFiles(unittest.TestCase):
     def setUp(self):
         self.h = Helper()
-        self.h.ok("setup", password="Secret#1", pin="482913")
+        self.h.ok("setup", password="Secret#1234", pin="482913")
 
     def tearDown(self):
         self.h.p.kill()
@@ -247,7 +253,7 @@ class TestKnobs(unittest.TestCase):
     def test_knobs_ignored_without_testing_flag(self):
         v, real_keyring = self._build(AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1")
         real_keyring.assert_called_once()
-        v.setup("Secret#1", "482913")
+        v.setup("Secret#1234", "482913")
         with open(v.path) as f:
             doc = json.load(f)
         self.assertEqual((doc["master"]["kdf"]["m"], doc["pin"]["kdf"]["m"]), (65536, 65536))
@@ -261,7 +267,7 @@ class TestKnobs(unittest.TestCase):
 class ImportErrors(unittest.TestCase):
     def setUp(self):
         self.h = Helper()
-        self.h.ok("setup", password="Secret#1", pin="482913")
+        self.h.ok("setup", password="Secret#1234", pin="482913")
 
     def tearDown(self):
         self.h.close()
