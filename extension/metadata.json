@@ -4,5 +4,5 @@
   "description": "2FA codes in your top bar. Unlock with a 6-digit PIN; the vault is encrypted (Argon2id + AES-256-GCM) and never leaves this machine.",
   "shell-version": ["42"],
   "url": "https://github.com/NIRAV-PATEL-15/authora-gnome",
-  "version": 1
+  "version": 2
 }
