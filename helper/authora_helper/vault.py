@@ -149,6 +149,14 @@ class Vault:
         self._dek = dek
 
     def unlock_pin(self, pin: str) -> None:
+        if self.state.pin_status()["failures"] >= PIN_MAX_FAILS:
+            # The limit was reached but the erase didn't complete (e.g. a failed write): finish it now and
+            # never test another PIN, so a failing erase can't turn the limit into unlimited guesses.
+            try:
+                self.erase_pin()
+            except Exception:  # noqa: BLE001 — the PIN stays unusable either way
+                pass
+            raise PinUnavailable()
         doc = self._read()
         pepper = self.pepper.get()
         if doc.get("pin") is None or pepper is None:

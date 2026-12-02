@@ -84,6 +84,28 @@ class VaultTests(unittest.TestCase):
         self.v.unlock_password(PW)
         self.assertEqual(len(self.v.entries()), 1)
 
+    def _fail_nine_times(self):
+        last = None
+        for i in range(9):
+            if i and i % 3 == 0:
+                self.clock.t += PIN_LOCK_MS + 1
+            last = self.wrong()
+        return last
+
+    def test_pin_limit_holds_even_if_erase_fails(self):
+        self.setup_vault()
+        from unittest import mock
+        with mock.patch.object(Vault, "erase_pin", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self._fail_nine_times()
+            with self.assertRaises(PinUnavailable):
+                self.v.unlock_pin(PIN)  # 10th attempt, correct PIN: must not be tested
+        self.assertFalse(self.v.is_unlocked)
+        with self.assertRaises(PinUnavailable):
+            self.v.unlock_pin(PIN)  # erase now works and runs before any PIN check
+        self.assertIsNone(self.pepper.get())
+        self.assertFalse(self.v.is_unlocked)
+
     def test_correct_pin_resets_failures(self):
         self.setup_vault()
         self.wrong(); self.wrong()
