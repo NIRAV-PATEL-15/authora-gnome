@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import shutil
@@ -214,6 +215,43 @@ class VaultTests(unittest.TestCase):
         open(os.path.join(self.dir, "vault.json"), "w").write("{garbage")
         self.v.unlock_pin(PIN)
         self.assertEqual([e.issuer for e in self.v.entries()], ["GitHub"])
+
+    def _corrupt_data(self, name):
+        path = os.path.join(self.dir, name)
+        doc = json.load(open(path))
+        ct = bytearray(base64.b64decode(doc["data"]["ct"]))
+        ct[0] ^= 0xFF  # still a well-formed box, but it won't decrypt
+        doc["data"]["ct"] = base64.b64encode(bytes(ct)).decode()
+        json.dump(doc, open(path, "w"))
+
+    def test_corrupt_data_falls_back_to_bak_and_is_not_a_wrong_pin(self):
+        self.setup_vault()
+        self.v.unlock_pin(PIN)
+        self.v.add(new_entry(issuer="AWS", secret=SECRET))  # .bak now holds the GitHub-only version
+        self.v.lock()
+        self._corrupt_data("vault.json")
+        self.v.unlock_pin(PIN)
+        self.assertEqual([e.issuer for e in self.v.entries()], ["GitHub"])
+        self.assertEqual(self.v.state.pin_status()["failures"], 0)
+        self.v.lock()
+        self.v.unlock_password(PW)
+        self.assertEqual([e.issuer for e in self.v.entries()], ["GitHub"])
+
+    def test_corrupt_data_everywhere_is_reported_and_not_counted(self):
+        from authora_helper.vault import VaultDamaged
+        self.setup_vault()
+        self.v.unlock_pin(PIN)
+        self.v.add(new_entry(issuer="AWS", secret=SECRET))
+        self.v.lock()
+        self._corrupt_data("vault.json")
+        self._corrupt_data("vault.json.bak")
+        with self.assertRaises(VaultDamaged):
+            self.v.unlock_pin(PIN)
+        self.assertEqual(self.v.state.pin_status()["failures"], 0)
+        with self.assertRaises(VaultDamaged):
+            self.v.unlock_password(PW)
+        self.assertEqual(self.v.state.password_wait_ms(), 0)
+        self.assertFalse(self.v.is_unlocked)
 
     def test_locked_vault_refuses_data_access(self):
         self.setup_vault()

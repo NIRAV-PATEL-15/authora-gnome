@@ -25,6 +25,12 @@ class VaultLocked(Exception):
         super().__init__("Vault is locked")
 
 
+class VaultDamaged(Exception):
+    def __init__(self):
+        super().__init__("Your vault file is damaged and its backup copy couldn't be read either. "
+                         "Restore vault.json from a backup, or import an exported backup into a new vault.")
+
+
 class PinUnavailable(Exception):
     def __init__(self):
         super().__init__("PIN unlock is unavailable. Use your master password.")
@@ -90,9 +96,11 @@ class Vault:
         try:
             return self._parse(self.path)
         except (OSError, ValueError):
-            if os.path.exists(self.bak):
-                return self._parse(self.bak)
-            raise
+            pass
+        try:
+            return self._parse(self.bak)
+        except (OSError, ValueError):
+            raise VaultDamaged() from None
 
     def _write(self, doc: dict):
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
@@ -171,13 +179,13 @@ class Vault:
         """A PIN is set up (it may still need one master-password unlock this login session)."""
         try:
             return self._read().get("pin") is not None
-        except (OSError, ValueError):
+        except (OSError, ValueError, VaultDamaged):
             return False
 
     def has_pin(self) -> bool:
         try:
             doc = self._read()
-        except (OSError, ValueError):
+        except (OSError, ValueError, VaultDamaged):
             return False
         return doc.get("pin") is not None and self.pepper.get() is not None
 
@@ -187,6 +195,17 @@ class Vault:
         self._created = data.get("createdAt")
         self._pin_pepper = _pepper(data.get("pinPepper"))
         self._dek = dek
+
+    def _open_any(self, doc: dict, dek: bytes):
+        """Open the data with a DEK from a slot that unwrapped fine. If this file's data is damaged, use the
+        previous version in vault.json.bak (same DEK) rather than reporting a wrong password or PIN."""
+        for source in (lambda: doc, lambda: self._parse(self.bak)):
+            try:
+                self._open(source(), dek)
+                return
+            except (OSError, WrongPasswordError, ValueError, TypeError, AttributeError):
+                self.lock()
+        raise VaultDamaged()
 
     def unlock_pin(self, pin: str) -> None:
         if self.state.pin_status()["failures"] >= PIN_MAX_FAILS:
@@ -213,7 +232,11 @@ class Vault:
         except Exception:
             self.state.release_pin_attempt()
             raise
-        self._open(doc, dek)
+        try:
+            self._open_any(doc, dek)
+        except VaultDamaged:
+            self.state.release_pin_attempt()  # the PIN was right: not a failed attempt
+            raise
         self.state.reset_pin()
 
     def unlock_password(self, password: str) -> None:
@@ -224,7 +247,7 @@ class Vault:
         except WrongPasswordError:
             self.state.password_failed()
             raise
-        self._open(doc, dek)
+        self._open_any(doc, dek)
         self.state.password_ok()
         self.state.reset_pin()
         if doc.get("pin") is not None and self._pin_pepper is None:
