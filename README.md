@@ -93,7 +93,7 @@ rm -rf ~/.local/share/authora-gnome   # deletes your vault. Export a backup firs
 
 **Wrong PINs:** 3 wrong PINs lock the PIN for 1 minute. After 9 wrong PINs in a row, the PIN is erased and you
 unlock with your master password, then choose a new PIN. The master password always works. Repeated wrong passwords are
-slowed down (5 s, doubling up to 5 min).
+slowed down (5 s, doubling up to 5 min; after 20 wrong in a row, one try per hour). Restarting doesn't reset this.
 
 ## Moving from another authenticator
 | From | How |

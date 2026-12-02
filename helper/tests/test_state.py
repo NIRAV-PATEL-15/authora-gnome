@@ -54,6 +54,33 @@ class StateTests(unittest.TestCase):
         self.s.password_ok()
         self.s.check_password_throttle()
 
+    def _fail_passwords(self, n):
+        for _ in range(n):
+            self.clock.t += self.s.password_wait_ms() + 1
+            self.s.check_password_throttle()
+            self.s.password_failed()
+
+    def test_password_failures_survive_a_restart(self):
+        self._fail_passwords(5)
+        restarted = State(self.path, now=self.clock)
+        self.assertGreater(restarted.password_wait_ms(), 0)
+        self.assertEqual(restarted.password_wait_ms(), self.s.password_wait_ms())
+
+    def test_password_locked_for_an_hour_after_20_failures(self):
+        from authora_helper.state import PW_HARD_LOCK_MS, PW_MAX_WAIT_MS
+        self._fail_passwords(19)
+        self.assertEqual(self.s.password_wait_ms(), PW_MAX_WAIT_MS)
+        self._fail_passwords(1)
+        self.assertEqual(self.s.password_wait_ms(), PW_HARD_LOCK_MS)
+        self.assertEqual(PW_HARD_LOCK_MS, 3_600_000)
+        self.clock.t += PW_HARD_LOCK_MS - 1000
+        with self.assertRaises(Throttled):
+            self.s.check_password_throttle()
+        self.clock.t += 1001
+        self.s.check_password_throttle()
+        self.s.password_ok()
+        self.assertEqual(self.s.password_wait_ms(), 0)
+
     def test_settings(self):
         self.s.set_setting("autoLockMinutes", 5)
         self.assertEqual(State(self.path, now=self.clock).settings()["autoLockMinutes"], 5)

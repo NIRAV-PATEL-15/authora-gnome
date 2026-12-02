@@ -33,7 +33,8 @@ It is a separate project from the VS Code extension. It has its own vault and is
    - 3 wrong → 1-minute PIN lock with a live countdown;
    - 9 wrong → the PIN is erased and the master password is required;
    - the master password always works.
-   - Master-password attempts are throttled: 3 free, then 5 s doubling to 5 min.
+   - Master-password attempts are throttled: 3 free, then 5 s doubling to 5 min; after 20 wrong in a row, 1 hour per attempt.
+     The count is kept in state.json, so restarting the helper or logging out does not reset it.
    - All counters survive a shell restart.
 5. **Unlocked view:**
    - search box (focused on open, filters as you type, Enter copies the first match);

@@ -10,6 +10,8 @@ PIN_FAILS_PER_LOCK = 3
 PIN_MAX_FAILS = 9
 PW_FREE = 3
 PW_MAX_WAIT_MS = 300_000
+PW_HARD_LOCK_AFTER = 20        # consecutive wrong master passwords...
+PW_HARD_LOCK_MS = 3_600_000    # ...lock password attempts for an hour (after each further failure too)
 SETTINGS = {"autoLockMinutes": (1, 5, 15, 30, 60, 0), "clipboardClearSeconds": (15, 30, 60, 0)}
 DEFAULTS = {"autoLockMinutes": 15, "clipboardClearSeconds": 30}
 
@@ -115,12 +117,13 @@ class State:
             d["pinFailures"] = 0
             d["pinLockedAt"] = 0
 
-    # ---- master password throttle: 3 free, then 5 s doubling to 5 min ----
+    # ---- master password throttle: 3 free, then 5 s doubling to 5 min; 1 hour from the 20th failure on.
+    # Counted in state.json, so restarting the helper (or logging out) never resets it. ----
     def _pw_wait(self, d) -> int:
         n = self._int(d, "pwFailures")
         if n < PW_FREE:
             return 0
-        dur = min(5000 * 2 ** (n - PW_FREE), PW_MAX_WAIT_MS)
+        dur = PW_HARD_LOCK_MS if n >= PW_HARD_LOCK_AFTER else min(5000 * 2 ** min(n - PW_FREE, 16), PW_MAX_WAIT_MS)
         return _remaining(self._int(d, "pwFailedAt"), dur, self.now())
 
     def password_wait_ms(self) -> int:
