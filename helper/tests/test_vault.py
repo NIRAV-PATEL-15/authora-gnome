@@ -106,6 +106,13 @@ class VaultTests(unittest.TestCase):
         self.assertIsNone(self.pepper.get())
         self.assertFalse(self.v.is_unlocked)
 
+    def test_erased_pin_slot_does_not_survive_in_bak(self):
+        self.setup_vault()
+        self.assertTrue(self._fail_nine_times().erased)
+        for name in ("vault.json", "vault.json.bak"):
+            with open(os.path.join(self.dir, name)) as f:
+                self.assertIsNone(json.load(f)["pin"], name)
+
     def test_correct_pin_resets_failures(self):
         self.setup_vault()
         self.wrong(); self.wrong()

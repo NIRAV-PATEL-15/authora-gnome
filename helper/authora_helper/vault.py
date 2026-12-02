@@ -198,6 +198,7 @@ class Vault:
             if doc.get("pin") is not None:
                 doc["pin"] = None
                 self._write(doc)
+                self._write(doc)  # second write rotates the PIN slot out of vault.json.bak
         self.pepper.delete()
         self.state.reset_pin()
 
