@@ -9,6 +9,7 @@ const Me = ExtensionUtils.getCurrentExtension();
 const ui = Me.imports.ui;
 const { HelperClient } = Me.imports.client;
 const { fadeIn } = Me.imports.anim;
+const { Life } = Me.imports.life;
 const { SetupView } = Me.imports.views.setup;
 const { LockedView } = Me.imports.views.locked;
 const { ListView } = Me.imports.views.list;
@@ -21,6 +22,7 @@ class AuthoraIndicator extends PanelMenu.Button {
     _init(client) {
         super._init(0.0, 'Authora', false);
         this._client = client;
+        this._life = new Life();
         this._view = null;
         this._lastActivity = Date.now();
         this._unlocked = false;
@@ -41,37 +43,41 @@ class AuthoraIndicator extends PanelMenu.Button {
             return false;
         });
 
+        // Views may call back after an await; once the indicator is destroyed every call is a no-op.
+        const live = fn => (...args) => (this._life.dead ? undefined : fn(...args));
         this.ctx = {
             client,
-            route: () => this._route(),
-            unlocked: opts => this._afterUnlock(opts),
-            showList: () => this._show(new ListView(this.ctx)),
-            showAdd: () => this._show(new AddView(this.ctx)),
-            showSettings: () => this._show(new SettingsView(this.ctx)),
-            lockNow: () => this.lockNow(),
-            copyCode: (code, name) => this._copy(code, name),
-            notify: text => Main.notify('Authora', text),
-            touch: () => (this._lastActivity = Date.now()),
-            settingsChanged: s => (this._settings = s),
+            route: live(() => this._route()),
+            unlocked: live(opts => this._afterUnlock(opts)),
+            showList: live(() => this._show(new ListView(this.ctx))),
+            showAdd: live(() => this._show(new AddView(this.ctx))),
+            showSettings: live(() => this._show(new SettingsView(this.ctx))),
+            lockNow: live(() => this.lockNow()),
+            copyCode: live((code, name) => this._copy(code, name)),
+            notify: live(text => Main.notify('Authora', text)),
+            touch: live(() => (this._lastActivity = Date.now())),
+            settingsChanged: live(s => (this._settings = s)),
             /** Reopen the menu straight into a view (e.g. after a zenity dialog closed it). */
-            openWith: factory => {
+            openWith: live(factory => {
                 this._pending = factory;
                 this.menu.open();
-            },
-            markUnlocked: () => {
+            }),
+            markUnlocked: live(() => {
                 this._unlocked = true;
                 this._lastActivity = Date.now();
-            },
+            }),
         };
 
         client.onDied = answered => {
+            if (this._life.dead)
+                return;
             this._unlocked = false;
             // A helper that died before answering (e.g. python3-argon2 missing) already shows the
             // error view via the failed request; re-routing would respawn it in a tight loop.
             if (answered && this.menu.isOpen)
                 this._route();
         };
-        this._idleTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
+        this._idleTimer = this._life.timeout(15_000, () => {
             this._checkIdle();
             return GLib.SOURCE_CONTINUE;
         });
@@ -90,7 +96,7 @@ class AuthoraIndicator extends PanelMenu.Button {
         this._host.add_child(view.actor);
         fadeIn(view.actor);
         // Focus after the menu has laid out (keyboard goes straight into the PIN boxes / search).
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 30, () => {
+        this._life.timeout(30, () => {
             if (this._view === view && view.onShow)
                 view.onShow();
             return GLib.SOURCE_REMOVE;
@@ -102,12 +108,16 @@ class AuthoraIndicator extends PanelMenu.Button {
         try {
             st = await this._client.request('status');
         } catch (e) {
+            if (this._life.dead)
+                return undefined;
             const box = ui.vbox('authora-view');
             box.add_child(ui.orb('dialog-error-symbolic'));
             box.add_child(ui.centered(ui.label('Authora could not start', 'authora-title')));
             box.add_child(ui.centered(ui.label(e.message || 'Check that python3-argon2 is installed.', 'authora-sub')));
             return this._show({ actor: box, destroy: () => box.destroy() });
         }
+        if (this._life.dead)
+            return undefined;
         this._unlocked = st.state === 'unlocked';
         const pending = this._pending;
         this._pending = null;
@@ -119,7 +129,10 @@ class AuthoraIndicator extends PanelMenu.Button {
             this._show(new LockedView(this.ctx, st));
         else
             this._show(new ListView(this.ctx));
-        this._client.request('getSettings').then(s => (this._settings = s)).catch(() => {});
+        this._client.request('getSettings').then(s => {
+            if (!this._life.dead)
+                this._settings = s;
+        }).catch(() => {});
     }
 
     _afterUnlock({ offerNewPin = false } = {}) {
@@ -133,9 +146,9 @@ class AuthoraIndicator extends PanelMenu.Button {
             save: pin => this._client.request('setPin', { pin }),
             onDone: () => {
                 Main.notify('Authora', 'PIN set');
-                this._show(new ListView(this.ctx));
+                this.ctx.showList();
             },
-            onSkip: () => this._show(new ListView(this.ctx)),
+            onSkip: () => this.ctx.showList(),
         }));
     }
 
@@ -191,8 +204,7 @@ class AuthoraIndicator extends PanelMenu.Button {
     }
 
     _onDestroy() {
-        if (this._idleTimer)
-            GLib.source_remove(this._idleTimer);
+        this._life.end(); // removes the idle check and any pending focus callback
         if (this._clipTimer) {
             // Disabled (or the shell is restarting) before the timer fired: clear the code now instead.
             GLib.source_remove(this._clipTimer);

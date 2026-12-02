@@ -6,6 +6,7 @@ const ui = Me.imports.ui;
 const { PinBoxes } = Me.imports.pinBoxes;
 const { pulse, fadeIn, shake } = Me.imports.anim;
 const { mmss } = Me.imports.rules;
+const { Life } = Me.imports.life;
 
 // The PIN key is kept only for the current login session (see README, "How it keeps your secrets safe").
 const SESSION_NOTE = 'After restarting or logging in, unlock once with your master password; then your PIN works until you log out.';
@@ -16,6 +17,7 @@ var LockedView = class LockedView {
         this._ctx = ctx;
         this._status = status;
         this._timer = 0;
+        this._life = new Life();
         this.actor = ui.vbox('authora-view');
         if (status.pin.available)
             this._showPin(message);
@@ -54,14 +56,12 @@ var LockedView = class LockedView {
         };
         this._stopTimer();
         tick();
-        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, tick);
+        this._timer = this._life.timeout(250, tick);
     }
 
     _stopTimer() {
-        if (this._timer) {
-            GLib.source_remove(this._timer);
-            this._timer = 0;
-        }
+        this._life.remove(this._timer);
+        this._timer = 0;
     }
 
     _showPin(message) {
@@ -92,10 +92,14 @@ var LockedView = class LockedView {
         boxes.setDisabled(true);
         try {
             await this._ctx.client.request('unlockPin', { pin });
+            if (this._life.dead)
+                return;
             busy.stop();
             boxes.setSuccess();
             this._ctx.unlocked();
         } catch (e) {
+            if (this._life.dead)
+                return;
             busy.stop();
             boxes.setDisabled(false);
             boxes.clear(true);
@@ -133,11 +137,15 @@ var LockedView = class LockedView {
             btn.reactive = false;
             try {
                 const { pinAvailable } = await this._ctx.client.request('unlockPassword', { password });
+                if (this._life.dead)
+                    return;
                 busy.stop();
                 // Used "Forgot PIN", or there's no usable PIN after this unlock: offer a new PIN before the codes.
                 // (After a restart the same PIN works again once the master password has been entered.)
                 this._ctx.unlocked({ offerNewPin: forgot || !pinAvailable });
             } catch (e) {
+                if (this._life.dead)
+                    return;
                 busy.stop();
                 btn.reactive = true;
                 if (e.code === 'throttled') {
@@ -180,7 +188,7 @@ var LockedView = class LockedView {
     onHide() {}
 
     destroy() {
-        this._stopTimer();
+        this._life.end();
         this.actor.destroy();
     }
 };

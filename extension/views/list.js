@@ -5,6 +5,7 @@ const Me = imports.misc.extensionUtils.getCurrentExtension();
 const ui = Me.imports.ui;
 const { Ring } = Me.imports.ring;
 const { flip, fadeIn } = Me.imports.anim;
+const { Life } = Me.imports.life;
 
 // Rendering thousands of rows would stall the shell; search narrows the rest.
 const MAX_ROWS = 200;
@@ -42,6 +43,7 @@ var ListView = class ListView {
         this._rows = new Map();
         this._timer = 0;
         this._query = '';
+        this._life = new Life();
         this.actor = ui.vbox('authora-view');
 
         this._search = ui.entry('Search accounts', { style_class: 'authora-entry authora-search' });
@@ -77,10 +79,14 @@ var ListView = class ListView {
         try {
             res = await this._ctx.client.request('list');
         } catch (e) {
+            if (this._life.dead)
+                return;
             if (e.code === 'locked' || e.code === 'helper_died')
                 return this._ctx.route();
             return;
         }
+        if (this._life.dead)
+            return;
         const before = new Map(this._entries.map(e => [e.id, e.code]));
         this._entries = res.entries.sort((a, b) => Number(b.pinned) - Number(a.pinned));
         this._render(flipChanged ? before : null);
@@ -161,12 +167,14 @@ var ListView = class ListView {
         this._ctx.touch();
         try {
             const { code } = await this._ctx.client.request('copy', { entryId: e.id });
+            if (this._life.dead)
+                return;
             this._ctx.copyCode(code, e.issuer || e.account || 'Account');
             if (row && !row.flashing) {
                 row.flashing = true;
                 row.btn.add_style_class_name('copied');
                 flip(row.code, 'COPIED');
-                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 900, () => {
+                this._life.timeout(900, () => {
                     row.flashing = false;
                     row.btn.remove_style_class_name('copied');
                     if (row.code.get_stage())
@@ -175,7 +183,7 @@ var ListView = class ListView {
                 });
             }
         } catch (err) {
-            if (err.code === 'locked')
+            if (!this._life.dead && err.code === 'locked')
                 this._ctx.route();
         }
     }
@@ -183,7 +191,8 @@ var ListView = class ListView {
     async _next(row) {
         try {
             await this._ctx.client.request('next', { entryId: row.entry.id });
-            await this._load(true);
+            if (!this._life.dead)
+                await this._load(true);
         } catch (e) { /* ignore */ }
     }
 
@@ -204,6 +213,8 @@ var ListView = class ListView {
                 try {
                     await this._ctx.client.request('update', { entryId: row.entry.id, issuer: is.text, account: ac.text });
                 } catch (e) { /* shown by reload */ }
+                if (this._life.dead)
+                    return;
                 this._toggleTools(row);
                 this._load();
             };
@@ -217,7 +228,8 @@ var ListView = class ListView {
                 try {
                     await this._ctx.client.request('delete', { entryId: row.entry.id });
                 } catch (e) { /* ignore */ }
-                this._load();
+                if (!this._life.dead)
+                    this._load();
             }));
             tools.add_child(ui.button('Cancel', 'authora-btn small', () => this._toggleTools(row)));
         };
@@ -249,7 +261,7 @@ var ListView = class ListView {
 
     onShow() {
         if (!this._timer) {
-            this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+            this._timer = this._life.timeout(1000, () => {
                 this._tick();
                 return GLib.SOURCE_CONTINUE;
             });
@@ -259,15 +271,14 @@ var ListView = class ListView {
     }
 
     onHide() {
-        if (this._timer) {
-            GLib.source_remove(this._timer);
-            this._timer = 0;
-        }
+        this._life.remove(this._timer);
+        this._timer = 0;
         this._search.text = '';
     }
 
     destroy() {
         this.onHide();
+        this._life.end();
         this.actor.destroy();
     }
 };

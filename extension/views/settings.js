@@ -1,5 +1,6 @@
 'use strict';
 // Settings: change PIN / master password, export backup, auto-lock and clipboard timing.
+const { GLib } = imports.gi;
 const Me = imports.misc.extensionUtils.getCurrentExtension();
 const ui = Me.imports.ui;
 const dialogs = Me.imports.dialogs;
@@ -7,15 +8,22 @@ const { PASSWORD_RULES, passwordOk } = Me.imports.rules;
 const { PinBoxes } = Me.imports.pinBoxes;
 const { PinSetupView } = Me.imports.views.pinSetup;
 const { fadeIn, shake } = Me.imports.anim;
+const { Life } = Me.imports.life;
 
 const LOCK = [1, 5, 15, 30, 60, 0];
 const CLIP = [15, 30, 60, 0];
 
 var SettingsView = class SettingsView {
-    constructor(ctx) {
+    /** opts.exportTo: open straight on the master-password form for exporting to that (already chosen) path. */
+    constructor(ctx, opts = {}) {
         this._ctx = ctx;
+        this._life = new Life();
+        this._focusOnShow = null;
         this.actor = ui.vbox('authora-view');
-        this._main();
+        if (opts.exportTo)
+            this._exportPassword(opts.exportTo);
+        else
+            this._main();
     }
 
     _swap(children, back) {
@@ -44,11 +52,15 @@ var SettingsView = class SettingsView {
         try {
             s = await this._ctx.client.request('getSettings');
         } catch (e) { /* defaults */ }
+        if (this._life.dead)
+            return;
         const cyc = (key, values, fmt) => {
             const b = ui.button(fmt(s[key]), 'authora-btn small', async () => {
                 const v = values[(values.indexOf(s[key]) + 1) % values.length];
                 try {
                     s = await this._ctx.client.request('setSetting', { key, value: v });
+                    if (this._life.dead)
+                        return;
                     b.label = fmt(s[key]);
                     this._ctx.settingsChanged(s);
                 } catch (e) { /* ignore */ }
@@ -74,14 +86,19 @@ var SettingsView = class SettingsView {
         } catch (e) {
             return;
         }
+        if (this._life.dead)
+            return;
         if (!status.pin.available)
             return this._verifyPassword('Confirm it\'s you', () => this._newPin());
         const msg = ui.centered(ui.label('', 'authora-msg'));
         const boxes = new PinBoxes(async pin => {
             try {
                 await this._ctx.client.request('unlockPin', { pin });
-                this._newPin();
+                if (!this._life.dead)
+                    this._newPin();
             } catch (e) {
+                if (this._life.dead)
+                    return;
                 boxes.clear(true);
                 msg.text = e.code === 'wrong_pin' ? (e.erased ? e.message : 'Wrong PIN') : e.message;
                 if (e.code === 'pin_locked' || e.erased)
@@ -104,8 +121,11 @@ var SettingsView = class SettingsView {
                 return;
             try {
                 await this._ctx.client.request('unlockPassword', { password });
-                then();
+                if (!this._life.dead)
+                    then();
             } catch (e) {
+                if (this._life.dead)
+                    return;
                 msg.text = e.code === 'wrong_password' ? 'Wrong password' : e.message;
                 shake(pw);
             }
@@ -121,7 +141,8 @@ var SettingsView = class SettingsView {
             save: pin => this._ctx.client.request('setPin', { pin }),
             onDone: () => {
                 this._ctx.notify('PIN changed');
-                this._main();
+                if (!this._life.dead)
+                    this._main();
             },
             onBack: () => this._main(),
         });
@@ -154,8 +175,11 @@ var SettingsView = class SettingsView {
             try {
                 await this._ctx.client.request('changePassword', args);
                 this._ctx.notify('Master password changed');
-                this._main();
+                if (!this._life.dead)
+                    this._main();
             } catch (e) {
+                if (this._life.dead)
+                    return;
                 msg.text = e.code === 'wrong_password' ? 'Current password is wrong' : e.message;
             }
         };
@@ -164,8 +188,23 @@ var SettingsView = class SettingsView {
         ui.focus(old);
     }
 
-    // ---- export ----
+    // ---- export: choose the file first, then ask for the master password (never held across the dialog) ----
     _export() {
+        const choose = async () => {
+            const d = new Date();
+            const name = `authora-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.authora`;
+            const path = await dialogs.saveFile('Save Authora backup', name);
+            if (!path)
+                return;
+            // The file dialog closed the menu: reopen it on the password form for this path.
+            this._ctx.openWith(() => new SettingsView(this._ctx, { exportTo: path }));
+        };
+        this._swap([ui.centered(ui.label('Export backup', 'authora-title')),
+            ui.centered(ui.label('The file is encrypted with your master password. Authora for VS Code can import it too.', 'authora-sub')),
+            ui.button('Choose file…', 'authora-btn primary', choose)], () => this._main());
+    }
+
+    _exportPassword(path) {
         const pw = ui.entry('Master password', { password: true, onActivate: () => go() });
         const msg = ui.centered(ui.label('', 'authora-msg'));
         const go = async () => {
@@ -173,29 +212,34 @@ var SettingsView = class SettingsView {
             ui.wipe(pw);
             if (!password)
                 return;
-            const d = new Date();
-            const name = `authora-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.authora`;
-            const path = await dialogs.saveFile('Save Authora backup', name);
-            if (!path)
-                return;
             try {
                 await this._ctx.client.request('export', { path, password });
                 this._ctx.notify('Encrypted backup saved');
+                if (!this._life.dead)
+                    this._main();
             } catch (e) {
-                this._ctx.notify(e.code === 'wrong_password' ? 'Export failed: wrong master password' : `Export failed: ${e.message}`);
+                if (this._life.dead)
+                    return;
+                msg.text = e.code === 'wrong_password' ? 'Wrong master password' : `Export failed: ${e.message}`;
+                shake(pw);
             }
         };
         this._swap([ui.centered(ui.label('Export backup', 'authora-title')),
-            ui.centered(ui.label('The file is encrypted with your master password. Authora for VS Code can import it too.', 'authora-sub')),
-            pw, msg, ui.button('Choose file…', 'authora-btn primary', go)], () => this._main());
-        ui.focus(pw);
+            ui.centered(ui.label(GLib.path_get_basename(path), 'authora-sub')), pw, msg,
+            ui.button('Save backup', 'authora-btn primary', go)], () => this._main());
+        this._focusOnShow = pw;
     }
 
-    onShow() {}
+    onShow() {
+        if (this._focusOnShow)
+            ui.focus(this._focusOnShow);
+        this._focusOnShow = null;
+    }
 
     onHide() {}
 
     destroy() {
+        this._life.end();
         this.actor.destroy();
     }
 };

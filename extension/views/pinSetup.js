@@ -4,12 +4,16 @@ const Me = imports.misc.extensionUtils.getCurrentExtension();
 const ui = Me.imports.ui;
 const { PinBoxes } = Me.imports.pinBoxes;
 const { isWeakPin } = Me.imports.rules;
+const { Life } = Me.imports.life;
 
 var PinSetupView = class PinSetupView {
     /** opts: { title, subtitle, save(pin) -> Promise, onDone(), onSkip?, skipLabel?, onBack? } */
     constructor(ctx, opts) {
         this._opts = opts;
+        this._life = new Life();
         this.actor = ui.vbox('authora-view');
+        // Embedded in other views, which may destroy the actor directly: end with it.
+        this.actor.connect('destroy', () => this._life.end());
         if (opts.onBack)
             this.actor.add_child(ui.button('‹ Back', 'authora-link authora-back', () => opts.onBack()));
         this.actor.add_child(ui.centered(ui.icon('authora-symbolic.svg', 40, 'authora-brand')));
@@ -55,15 +59,20 @@ var PinSetupView = class PinSetupView {
         this._boxes.setDisabled(true);
         try {
             await this._opts.save(pin);
+            if (this._life.dead)
+                return;
             this._boxes.setSuccess();
             this._opts.onDone();
         } catch (e) {
+            if (this._life.dead)
+                return;
             this._boxes.setDisabled(false);
             this._restart(e.message || 'Could not save the PIN');
         }
     }
 
     destroy() {
+        this._life.end();
         this.actor.destroy();
     }
 };

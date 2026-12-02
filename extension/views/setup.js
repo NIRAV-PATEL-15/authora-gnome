@@ -5,11 +5,13 @@ const ui = Me.imports.ui;
 const { PASSWORD_RULES, passwordOk } = Me.imports.rules;
 const { PinSetupView } = Me.imports.views.pinSetup;
 const { fadeIn } = Me.imports.anim;
+const { Life } = Me.imports.life;
 
 var SetupView = class SetupView {
     constructor(ctx) {
         this._ctx = ctx;
         this.actor = ui.vbox('authora-view');
+        this._life = new Life();
         this._password = null;
         this._showPassword();
     }
@@ -68,12 +70,14 @@ var SetupView = class SetupView {
             subtitle: 'Step 2 of 2 · 6 digits, unlocks Authora without Enter.',
             save: pin => {
                 const password = this._password;
+                if (password === null) // cleared when the menu closed
+                    return Promise.reject({ message: 'Go back and enter your master password again' });
                 return this._ctx.client.request('setup', { password, pin }).then(() => {
                     this._password = null;
                     this._ctx.markUnlocked(); // arm auto-lock even if the menu closes on "All set"
                 });
             },
-            onDone: () => this._showDone(),
+            onDone: () => !this._life.dead && this._showDone(),
             onBack: () => {
                 this._password = null;
                 this._showPassword();
@@ -99,8 +103,14 @@ var SetupView = class SetupView {
             ui.focus(this._focus);
     }
 
+    /** Menu closed: don't keep the master password in the shell. Reopening starts again at step 1. */
+    onHide() {
+        this._password = null;
+    }
+
     destroy() {
         this._password = null;
+        this._life.end();
         this.actor.destroy();
     }
 };

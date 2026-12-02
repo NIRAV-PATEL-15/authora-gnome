@@ -5,6 +5,7 @@ const Me = imports.misc.extensionUtils.getCurrentExtension();
 const ui = Me.imports.ui;
 const dialogs = Me.imports.dialogs;
 const { fadeIn } = Me.imports.anim;
+const { Life } = Me.imports.life;
 
 function summary(r, clipboardCleared = false) {
     const parts = [`Added ${r.added} account${r.added === 1 ? '' : 's'}`];
@@ -38,6 +39,7 @@ var AddView = class AddView {
     /** opts.passwordFor = { path, message }: open straight on the backup-password form. */
     constructor(ctx, opts = {}) {
         this._ctx = ctx;
+        this._life = new Life();
         this.actor = ui.vbox('authora-view');
         if (opts.passwordFor)
             this._askBackupPassword(opts.passwordFor.path, opts.passwordFor.message);
@@ -55,8 +57,10 @@ var AddView = class AddView {
     }
 
     _done(r, clipboardCleared = false) {
+        // The result is worth a notification even if this view was replaced meanwhile (e.g. a long import).
         this._ctx.notify(summary(r, clipboardCleared));
-        this._ctx.showList();
+        if (!this._life.dead)
+            this._ctx.showList();
     }
 
     _menu() {
@@ -85,6 +89,8 @@ var AddView = class AddView {
     _qr() {
         this._msg.text = 'Reading clipboard…';
         St.Clipboard.get_default().get_content(CLIPBOARD, 'image/png', async (_c, bytes) => {
+            if (this._life.dead)
+                return;
             const data = bytes && bytes.get_size() ? bytes.get_data() : null;
             if (!data) {
                 this._msg.text = 'Copy a QR screenshot first';
@@ -94,6 +100,8 @@ var AddView = class AddView {
             try {
                 r = await this._ctx.client.request('addQr', { pngBase64: GLib.base64_encode(data) });
             } catch (e) {
+                if (this._life.dead)
+                    return;
                 this._msg.text = e.code === 'no_qr' ? 'No QR code found in that image' : e.message;
                 return;
             }
@@ -113,7 +121,8 @@ var AddView = class AddView {
             try {
                 r = await this._ctx.client.request('addUri', { text: t });
             } catch (e) {
-                msg.text = e.message;
+                if (!this._life.dead)
+                    msg.text = e.message;
                 return;
             }
             // Prefilled or pasted: if the clipboard still holds this link, it came from there.
@@ -122,7 +131,7 @@ var AddView = class AddView {
         this._swap([ui.centered(ui.label('Paste a link', 'authora-title')), text, msg,
             ui.button('Add', 'authora-btn primary', go)], () => this._menu());
         St.Clipboard.get_default().get_text(CLIPBOARD, (_c, t) => {
-            if (t && /^otpauth(-migration)?:\/\//i.test(t.trim()) && !text.text)
+            if (!this._life.dead && t && /^otpauth(-migration)?:\/\//i.test(t.trim()) && !text.text)
                 text.text = t.trim();
         });
         ui.focus(text);
@@ -156,7 +165,8 @@ var AddView = class AddView {
             try {
                 this._done(await this._ctx.client.request('addManual', { entry }));
             } catch (e) {
-                msg.text = e.message;
+                if (!this._life.dead)
+                    msg.text = e.message;
             }
         };
         this._swap([ui.centered(ui.label('Enter manually', 'authora-title')), issuer, account, secret, adv, msg,
@@ -175,6 +185,8 @@ var AddView = class AddView {
         try {
             this._done(await this._ctx.client.request('import', password ? { path, password } : { path }));
         } catch (e) {
+            // No early return when this view is gone: the user chose the file, so still report back
+            // (ctx calls are no-ops once the indicator itself is destroyed).
             if (e.code === 'needs_password' || e.code === 'wrong_password') {
                 const message = e.code === 'wrong_password' ? 'Wrong backup password' : '';
                 // The zenity dialog closed the menu: reopen it on the password form.
@@ -206,6 +218,7 @@ var AddView = class AddView {
     onHide() {}
 
     destroy() {
+        this._life.end();
         this.actor.destroy();
     }
 };

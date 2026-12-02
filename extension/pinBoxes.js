@@ -3,13 +3,16 @@
 const { St, Clutter, GLib } = imports.gi;
 const Me = imports.misc.extensionUtils.getCurrentExtension();
 const { shake } = Me.imports.anim;
+const { Life } = Me.imports.life;
 
 var PinBoxes = class PinBoxes {
     constructor(onComplete) {
         this._onComplete = onComplete;
         this._busy = false;
         this._syncing = false;
+        this._life = new Life();
         this.actor = new St.BoxLayout({ style_class: 'authora-pin', x_align: Clutter.ActorAlign.CENTER });
+        this.actor.connect('destroy', () => this._life.end());
         this._boxes = [];
         for (let i = 0; i < 6; i++) {
             const e = new St.Entry({ style_class: 'authora-pin-box', can_focus: true });
@@ -52,7 +55,7 @@ var PinBoxes = class PinBoxes {
         if (v.length === 6 && /^\d{6}$/.test(v) && !this._busy) {
             this._busy = true;
             // Let the last dot paint before work starts.
-            GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._life.idle(() => {
                 this._onComplete(v);
                 return GLib.SOURCE_REMOVE;
             });

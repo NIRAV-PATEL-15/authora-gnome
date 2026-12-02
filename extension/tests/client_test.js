@@ -19,8 +19,32 @@ const c = new HelperClient(GLib.build_filenamev([GLib.get_current_dir(), 'helper
 let failed = false;
 const assert = (ok, msg) => { if (!ok) throw new Error(`FAIL: ${msg}`); print(`ok - ${msg}`); };
 
-(async () => {
+const sleep = ms => new Promise(r => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { r(); return false; }));
+
+// Started from inside the loop, so a failure before the first await can still quit it.
+GLib.idle_add(GLib.PRIORITY_DEFAULT, () => void main() || GLib.SOURCE_REMOVE);
+async function main() {
     try {
+        // Life: the view/indicator lifetime guard. Nothing it scheduled may run after end().
+        const { Life } = imports.life;
+        const life = new Life();
+        let fired = 0, repeats = 0;
+        life.timeout(20, () => { fired++; });
+        life.timeout(10, () => (++repeats < 3 ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE));
+        const late = life.timeout(400, () => { fired += 100; });
+        life.idle(() => { fired += 10; });
+        await sleep(100);
+        assert(fired === 11 && repeats === 3 && life.pending() === 1, 'timeouts, repeats and idles run while alive');
+        life.remove(late);
+        assert(life.pending() === 0, 'remove() drops a source');
+        const later = new Life();
+        let ran = false;
+        later.timeout(10, () => { ran = true; });
+        later.idle(() => { ran = true; });
+        later.end();
+        await sleep(60);
+        assert(!ran && later.dead && later.pending() === 0 && later.timeout(1, () => {}) === 0, 'nothing runs after end()');
+        life.end();
         // Checked first, against a stand-in helper, so the real one is never started without the test env.
         const probe = new HelperClient(GLib.build_filenamev([GLib.get_current_dir(), 'extension', 'tests', 'env_probe.py']));
         const p = await probe.request('status');
@@ -74,7 +98,7 @@ const assert = (ok, msg) => { if (!ok) throw new Error(`FAIL: ${msg}`); print(`o
         c.destroy();
         loop.quit();
     }
-})();
+}
 loop.run();
 // Exit outside the promise: system.exit() from inside an async callback doesn't stop the main loop.
 if (failed)
