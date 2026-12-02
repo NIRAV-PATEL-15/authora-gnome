@@ -10,17 +10,23 @@ from .uri import split_label
 _ALG = {0: "SHA1", 1: "SHA1", 2: "SHA256", 3: "SHA512"}
 
 
+MAX_PAYLOAD = 64 * 1024  # a real export QR holds a few hundred bytes
+
+
 def _varint(buf: bytes, pos: int):
-    result, mul = 0, 1
+    """A protobuf varint: at most 10 bytes (64 bits), so a run of 0xFF can't build a huge integer."""
+    result, shift = 0, 0
     while True:
         if pos >= len(buf):
             raise ValueError("Truncated varint")
+        if shift > 63:
+            raise ValueError("Varint too long")
         b = buf[pos]
         pos += 1
-        result += (b & 0x7F) * mul
+        result |= (b & 0x7F) << shift
         if not b & 0x80:
             return result, pos
-        mul *= 128
+        shift += 7
 
 
 def _fields(buf: bytes):
@@ -53,7 +59,11 @@ def parse_migration(uri: str) -> list[Entry]:
     data = (parse_qs(m.group(1)).get("data") or [""])[0]
     if not data:
         raise ValueError("Migration URI has no data")
+    if len(data) > MAX_PAYLOAD * 2:
+        raise ValueError("Migration data too large")
     payload = base64.b64decode(data.replace(" ", "+") + "===")
+    if len(payload) > MAX_PAYLOAD:
+        raise ValueError("Migration data too large")
     entries = []
     for no, value in _fields(payload):
         if no != 1 or not isinstance(value, bytes):

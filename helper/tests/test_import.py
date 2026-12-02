@@ -68,3 +68,22 @@ class Import(unittest.TestCase):
     def test_unknown_json(self):
         with self.assertRaises(ValueError):
             import_any('{"hello": 1}', None)
+
+
+class MigrationLimits(unittest.TestCase):
+    def test_overlong_varint_fails_fast(self):
+        import base64
+        import time
+        from authora_helper.migration import parse_migration
+        uri = "otpauth-migration://offline?data=" + base64.b64encode(b"\xff" * 40_000).decode()
+        t = time.perf_counter()
+        with self.assertRaises(ValueError):
+            parse_migration(uri)
+        self.assertLess(time.perf_counter() - t, 0.05)
+
+    def test_oversized_payload_rejected(self):
+        import base64
+        from authora_helper.migration import parse_migration
+        uri = "otpauth-migration://offline?data=" + base64.b64encode(b"\x00" * (64 * 1024 + 1)).decode()
+        with self.assertRaisesRegex(ValueError, "too large"):
+            parse_migration(uri)
