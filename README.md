@@ -116,6 +116,13 @@ slowed down (5 s, doubling up to 5 min).
 
   A copy of the vault file taken off your machine can't be attacked through the PIN, because the keyring secret isn't in
   it. Only the master password can open it.
+
+  That protects a copy of `vault.json` on its own. It does **not** protect a stolen *whole disk* (a lost laptop, a disk
+  image, a full home-directory backup): the keyring secret is stored in your login keyring on the same disk, and that
+  keyring is only as strong as your login password. With the disk and a weak (or empty) login password, an attacker
+  can recover the keyring secret and then try all 1,000,000 PINs offline, without your master password. Protection
+  against a stolen disk therefore depends on **full-disk encryption** and a good login/keyring password. Turn on
+  full-disk encryption (on Ubuntu: "Encrypt the new Ubuntu installation" / LUKS at install time).
 - **If GNOME Keyring is locked or unavailable,** the PIN simply isn't offered and you use the master password. Nothing is lost.
 - **Wrong-PIN attempts are counted before the PIN is checked,** and the count is stored on disk, so restarting doesn't
   reset it.
