@@ -6,13 +6,32 @@ const ui = Me.imports.ui;
 const dialogs = Me.imports.dialogs;
 const { fadeIn } = Me.imports.anim;
 
-function summary(r) {
+function summary(r, clipboardCleared = false) {
     const parts = [`Added ${r.added} account${r.added === 1 ? '' : 's'}`];
     if (r.duplicates)
         parts.push(`${r.duplicates} already there`);
     if (r.failed)
         parts.push(`${r.failed} invalid`);
+    if (clipboardCleared)
+        parts.push('clipboard cleared');
     return parts.join(' · ');
+}
+
+const CLIPBOARD = St.ClipboardType.CLIPBOARD;
+
+/** The QR image / link we just added from holds the account's secret. If the clipboard still holds
+ * exactly that (the user hasn't copied anything since), clear it. Calls done(cleared). */
+function clearClipboardIfStill(kind, original, done) {
+    const cb = St.Clipboard.get_default();
+    const finish = same => {
+        if (same)
+            cb.set_text(CLIPBOARD, '');
+        done(same);
+    };
+    if (kind === 'image')
+        cb.get_content(CLIPBOARD, 'image/png', (_c, now) => finish(!!(now && now.get_size() && now.equal(original))));
+    else
+        cb.get_text(CLIPBOARD, (_c, now) => finish(!!now && now.trim() === original));
 }
 
 var AddView = class AddView {
@@ -35,8 +54,8 @@ var AddView = class AddView {
         fadeIn(box);
     }
 
-    _done(r) {
-        this._ctx.notify(summary(r));
+    _done(r, clipboardCleared = false) {
+        this._ctx.notify(summary(r, clipboardCleared));
         this._ctx.showList();
     }
 
@@ -65,17 +84,20 @@ var AddView = class AddView {
 
     _qr() {
         this._msg.text = 'Reading clipboard…';
-        St.Clipboard.get_default().get_content(St.ClipboardType.CLIPBOARD, 'image/png', async (_c, bytes) => {
+        St.Clipboard.get_default().get_content(CLIPBOARD, 'image/png', async (_c, bytes) => {
             const data = bytes && bytes.get_size() ? bytes.get_data() : null;
             if (!data) {
                 this._msg.text = 'Copy a QR screenshot first';
                 return;
             }
+            let r;
             try {
-                this._done(await this._ctx.client.request('addQr', { pngBase64: GLib.base64_encode(data) }));
+                r = await this._ctx.client.request('addQr', { pngBase64: GLib.base64_encode(data) });
             } catch (e) {
                 this._msg.text = e.code === 'no_qr' ? 'No QR code found in that image' : e.message;
+                return;
             }
+            clearClipboardIfStill('image', bytes, cleared => this._done(r, cleared));
         });
     }
 
@@ -87,15 +109,19 @@ var AddView = class AddView {
             if (!t)
                 return;
             ui.wipe(text);
+            let r;
             try {
-                this._done(await this._ctx.client.request('addUri', { text: t }));
+                r = await this._ctx.client.request('addUri', { text: t });
             } catch (e) {
                 msg.text = e.message;
+                return;
             }
+            // Prefilled or pasted: if the clipboard still holds this link, it came from there.
+            clearClipboardIfStill('text', t, cleared => this._done(r, cleared));
         };
         this._swap([ui.centered(ui.label('Paste a link', 'authora-title')), text, msg,
             ui.button('Add', 'authora-btn primary', go)], () => this._menu());
-        St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_c, t) => {
+        St.Clipboard.get_default().get_text(CLIPBOARD, (_c, t) => {
             if (t && /^otpauth(-migration)?:\/\//i.test(t.trim()) && !text.text)
                 text.text = t.trim();
         });

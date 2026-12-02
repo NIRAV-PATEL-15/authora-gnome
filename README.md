@@ -103,9 +103,12 @@ slowed down (5 s, doubling up to 5 min).
 | Encrypted Chrome Authenticator / 2FAS backups | Import them into Authora for VS Code first, then export from there |
 
 ## How it keeps your secrets safe
-- **Your accounts never touch GNOME Shell.** A small Python helper process holds the secrets and does all the crypto.
-  The top-bar menu only ever receives account names and the current codes. All communication is asynchronous, so the
-  desktop never freezes while Argon2 runs.
+- **GNOME Shell never stores your secrets.** A small Python helper process holds the secrets and does all the crypto.
+  The top-bar menu only ever receives account names and the current codes. A secret you type or paste in (a secret
+  key, an `otpauth://` link, a QR screenshot, a password or PIN) passes through the shell only for the one request
+  that hands it to the helper and is never kept there. After you add an account from the clipboard, Authora clears the
+  clipboard if it still holds that QR image or link. All communication is asynchronous, so the desktop never freezes
+  while Argon2 runs.
 - **The vault** (`~/.local/share/authora-gnome/vault.json`, owner-only permissions) is encrypted with AES-256-GCM using a
   random key. That key is stored twice:
   - locked with your **master password** (Argon2id, 64 MiB, 3 passes);
