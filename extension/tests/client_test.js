@@ -8,15 +8,29 @@ const { HelperClient } = imports.client;
 
 const dir = GLib.dir_make_tmp('authora-it-XXXXXX');
 GLib.setenv('AUTHORA_DATA_DIR', dir, true);
+// Stray knobs in the session environment must never reach the helper...
 GLib.setenv('AUTHORA_FAST_KDF', '1', true);
-GLib.setenv('AUTHORA_MEMORY_KEYRING', '1', true);
+GLib.setenv('AUTHORA_QR_SCRIPT', '/tmp/evil.js', true);
+// ...only what the caller passes explicitly (tests) does.
+const testEnv = { AUTHORA_TESTING: '1', AUTHORA_FAST_KDF: '1', AUTHORA_MEMORY_KEYRING: '1' };
 
 const loop = new GLib.MainLoop(null, false);
-const c = new HelperClient(GLib.build_filenamev([GLib.get_current_dir(), 'helper', 'authora-helper']));
+const c = new HelperClient(GLib.build_filenamev([GLib.get_current_dir(), 'helper', 'authora-helper']), { env: testEnv });
+let failed = false;
 const assert = (ok, msg) => { if (!ok) throw new Error(`FAIL: ${msg}`); print(`ok - ${msg}`); };
 
 (async () => {
     try {
+        // Checked first, against a stand-in helper, so the real one is never started without the test env.
+        const probe = new HelperClient(GLib.build_filenamev([GLib.get_current_dir(), 'extension', 'tests', 'env_probe.py']));
+        const p = await probe.request('status');
+        probe.destroy();
+        assert(p.executable === '/usr/bin/python3' && p.ignoreEnvironment === 1, 'helper runs under /usr/bin/python3, ignoring PYTHON* env');
+        assert(JSON.stringify(Object.keys(p.env)) === '["AUTHORA_DATA_DIR"]', 'inherited AUTHORA_* knobs are stripped (data dir kept)');
+        const probe2 = new HelperClient(GLib.build_filenamev([GLib.get_current_dir(), 'extension', 'tests', 'env_probe.py']), { env: testEnv });
+        const p2 = await probe2.request('status');
+        probe2.destroy();
+        assert(p2.env.AUTHORA_TESTING === '1' && p2.env.AUTHORA_MEMORY_KEYRING === '1' && !p2.env.AUTHORA_QR_SCRIPT, 'explicit test env is passed');
         // Fire several requests at once: replies must match their requests.
         const [s1, s2] = await Promise.all([c.request('status'), c.request('getSettings')]);
         assert(s1.state === 'setup' && s2.autoLockMinutes === 15, 'parallel requests matched');
@@ -55,10 +69,13 @@ const assert = (ok, msg) => { if (!ok) throw new Error(`FAIL: ${msg}`); print(`o
         print('ALL PASSED');
     } catch (e) {
         printerr(e.message || JSON.stringify(e));
-        imports.system.exit(1);
+        failed = true;
     } finally {
         c.destroy();
         loop.quit();
     }
 })();
 loop.run();
+// Exit outside the promise: system.exit() from inside an async callback doesn't stop the main loop.
+if (failed)
+    imports.system.exit(1);

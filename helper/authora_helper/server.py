@@ -14,7 +14,7 @@ from .crypto import FAST_KDF, WrongPasswordError
 from .importers import UnsupportedEncrypted, dedupe, import_any
 from .keyring import KeyringError, MemoryPepperStore, SecretPepperStore
 from .otp import code_period, generate_code, is_counter_based, new_entry, remaining_seconds, validate_secret
-from .qr import decode_png
+from .qr import QrDecoderMissing, decode_png
 from .state import PinLocked, State, Throttled
 from .vault import PinUnavailable, Vault, VaultLocked, WrongPin
 
@@ -156,7 +156,10 @@ class Server:
         except binascii.Error:
             raise Fail("bad_request", "Bad image data") from None
         self.v.entries()  # must be unlocked before doing any work
-        text = decode_png(png)
+        try:
+            text = decode_png(png)
+        except QrDecoderMissing as e:
+            raise Fail("qr_unavailable", str(e)) from None
         if not text:
             raise Fail("no_qr", "No QR code found in that image")
         return self._add_text(text)
@@ -280,8 +283,11 @@ def build_vault() -> Vault:
     data = os.environ.get("AUTHORA_DATA_DIR") or os.path.join(
         os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "authora-gnome")
     _private_dir(data)
-    pepper = MemoryPepperStore() if os.environ.get("AUTHORA_MEMORY_KEYRING") == "1" else SecretPepperStore()
-    cost = FAST_KDF if os.environ.get("AUTHORA_FAST_KDF") == "1" else None
+    # Test knobs only count when AUTHORA_TESTING=1 is set too, so a stray variable in the session
+    # can't quietly weaken a real vault (fast KDF) or keep the PIN key out of the keyring.
+    testing = os.environ.get("AUTHORA_TESTING") == "1"
+    pepper = MemoryPepperStore() if testing and os.environ.get("AUTHORA_MEMORY_KEYRING") == "1" else SecretPepperStore()
+    cost = FAST_KDF if testing and os.environ.get("AUTHORA_FAST_KDF") == "1" else None
     return Vault(data, pepper, State(os.path.join(data, "state.json")), cost=cost)
 
 

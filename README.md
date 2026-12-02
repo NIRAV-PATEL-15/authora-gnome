@@ -31,6 +31,10 @@ vaults, but each can import the other's encrypted backup.
 
   Ubuntu already includes everything except `python3-argon2`.
 
+  The helper always runs with the system interpreter, `/usr/bin/python3` (never whatever `python3` is first on
+  `PATH`), and ignores `PYTHONPATH` and the other `PYTHON*` variables, so these packages must be importable by
+  `/usr/bin/python3` itself.
+
 ## Install
 **From source:**
 

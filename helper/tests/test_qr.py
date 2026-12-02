@@ -58,3 +58,27 @@ class QrNeverTouchesDisk(unittest.TestCase):
         ntf.assert_not_called()
         self.assertEqual(run.call_args.kwargs.get("input"), png)
         self.assertNotIn(png, run.call_args.args[0])
+
+
+class QrDecoderLookup(unittest.TestCase):
+    def test_script_override_needs_testing_flag(self):
+        with mock.patch.dict(os.environ, {"AUTHORA_QR_SCRIPT": "/tmp/evil.js"}):
+            os.environ.pop("AUTHORA_TESTING", None)
+            self.assertNotEqual(qr._script(), "/tmp/evil.js")
+        with mock.patch.dict(os.environ, {"AUTHORA_QR_SCRIPT": "/tmp/evil.js", "AUTHORA_TESTING": "1"}):
+            self.assertEqual(qr._script(), "/tmp/evil.js")
+
+    def test_gjs_is_run_by_absolute_path(self):
+        png = open(os.path.join(FIX, "qr-otpauth.png"), "rb").read()
+        with mock.patch.object(qr.subprocess, "run") as run:
+            run.return_value = mock.Mock(stdout=b"")
+            decode_png(png)
+        self.assertTrue(os.path.isabs(run.call_args.args[0][0]), run.call_args.args[0])
+
+    def test_missing_gjs_fails_cleanly(self):
+        png = open(os.path.join(FIX, "qr-otpauth.png"), "rb").read()
+        with mock.patch.object(qr.shutil, "which", return_value=None), mock.patch.object(qr, "_gjs_path", None), \
+                mock.patch.object(qr.subprocess, "run") as run:
+            with self.assertRaises(qr.QrDecoderMissing):
+                decode_png(png)
+        run.assert_not_called()

@@ -1,6 +1,7 @@
 """QR decoding via a short-lived `gjs` subprocess running jsQR (no Python QR library needed)."""
 import os
 import resource
+import shutil
 import struct
 import subprocess
 
@@ -11,8 +12,27 @@ _CANDIDATES = (
 )
 
 
+class QrDecoderMissing(Exception):
+    def __init__(self):
+        super().__init__("QR decoding needs gjs, which wasn't found")
+
+
+_gjs_path = None
+
+
+def _gjs() -> str:
+    """Absolute path of gjs, looked up once (never re-resolved through PATH per call)."""
+    global _gjs_path
+    if _gjs_path is None:
+        found = shutil.which("gjs")
+        if not found:
+            raise QrDecoderMissing()
+        _gjs_path = os.path.abspath(found)
+    return _gjs_path
+
+
 def _script():
-    env = os.environ.get("AUTHORA_QR_SCRIPT")
+    env = os.environ.get("AUTHORA_QR_SCRIPT") if os.environ.get("AUTHORA_TESTING") == "1" else None
     if env:
         return env
     for c in _CANDIDATES:
@@ -44,10 +64,12 @@ def _limit_memory():
     resource.setrlimit(resource.RLIMIT_DATA, (DECODER_DATA_LIMIT, DECODER_DATA_LIMIT))
 
 
-def decode_png(png: bytes, gjs: str = "gjs", script: str = None, timeout: float = 10.0):
-    """Return the QR text in the image, or None. Only PNGs up to MAX_SIDE x MAX_SIDE are handed to the decoder."""
+def decode_png(png: bytes, gjs: str = None, script: str = None, timeout: float = 10.0):
+    """Return the QR text in the image, or None. Only PNGs up to MAX_SIDE x MAX_SIDE are handed to the decoder.
+    Raises QrDecoderMissing if gjs isn't installed."""
     if not _acceptable(png):
         return None
+    gjs = gjs or _gjs()
     # The image holds the secret: it goes over a pipe, never into a file that could outlive us.
     try:
         r = subprocess.run([gjs, script or _script()], input=png, capture_output=True,

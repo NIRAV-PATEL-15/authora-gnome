@@ -14,7 +14,8 @@ URI = "otpauth://totp/GitHub:me?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
 class Helper:
     def __init__(self):
         self.dir = tempfile.mkdtemp()
-        env = dict(os.environ, AUTHORA_DATA_DIR=self.dir, AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1")
+        env = dict(os.environ, AUTHORA_DATA_DIR=self.dir, AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1",
+                   AUTHORA_TESTING="1")
         self.p = subprocess.Popen([HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   env=env, text=True, bufsize=1)
         self.n = 0
@@ -230,13 +231,41 @@ class DataDir(unittest.TestCase):
         self.assertEqual(os.listdir(real), [])
 
 
+class TestKnobs(unittest.TestCase):
+    """AUTHORA_FAST_KDF / AUTHORA_MEMORY_KEYRING only count together with AUTHORA_TESTING=1."""
+
+    def _build(self, **env):
+        from unittest import mock
+        from authora_helper import server
+        base = {k: v for k, v in os.environ.items() if not k.startswith("AUTHORA_")}
+        base.update(AUTHORA_DATA_DIR=tempfile.mkdtemp(), **env)
+        with mock.patch.dict(os.environ, base, clear=True), \
+                mock.patch.object(server, "SecretPepperStore") as real_keyring:
+            real_keyring.return_value = server.MemoryPepperStore()  # never touch the user's keyring here
+            return server.build_vault(), real_keyring
+
+    def test_knobs_ignored_without_testing_flag(self):
+        v, real_keyring = self._build(AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1")
+        real_keyring.assert_called_once()
+        v.setup("Secret#1", "482913")
+        with open(v.path) as f:
+            doc = json.load(f)
+        self.assertEqual((doc["master"]["kdf"]["m"], doc["pin"]["kdf"]["m"]), (65536, 65536))
+
+    def test_knobs_honoured_with_testing_flag(self):
+        v, real_keyring = self._build(AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1", AUTHORA_TESTING="1")
+        real_keyring.assert_not_called()
+        self.assertEqual(v.cost["m"], 1024)
+
+
 class ServerRobustness(unittest.TestCase):
     def test_invalid_utf8_and_deep_json_do_not_kill_helper(self):
         h = Helper()
         try:
             h.p.stdin.close()
             h.p.stdout.close()
-            env = dict(os.environ, AUTHORA_DATA_DIR=h.dir, AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1")
+            env = dict(os.environ, AUTHORA_DATA_DIR=h.dir, AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1",
+                   AUTHORA_TESTING="1")
             p = subprocess.Popen([HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
             out, _ = p.communicate(b"\xff\xfe bad\n" + b"[" * 100000 + b"\n" + b'{"id": 7, "op": "status"}\n', timeout=20)
             lines = [json.loads(x) for x in out.decode().splitlines()]

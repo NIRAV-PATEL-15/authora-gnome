@@ -3,9 +3,17 @@
 const { Gio, GLib } = imports.gi;
 const ByteArray = imports.byteArray;
 
+// The system interpreter by absolute path, never whatever `python3` PATH finds first. -E ignores
+// PYTHONPATH / PYTHONSTARTUP / PYTHONHOME and friends from the session environment.
+const PYTHON = ['/usr/bin/python3', '-E'];
+// Only the data-directory override may be inherited; test knobs must be passed explicitly (`env` option).
+const KEEP_ENV = new Set(['AUTHORA_DATA_DIR']);
+
 var HelperClient = class HelperClient {
-    constructor(helperPath) {
+    /** @param {string} helperPath  @param {{env?: Object<string,string>}} [opts] env: extra variables (tests only). */
+    constructor(helperPath, { env = {} } = {}) {
         this._path = helperPath;
+        this._env = env;
         this._proc = null;
         this._pending = new Map();
         this._queue = [];
@@ -18,8 +26,14 @@ var HelperClient = class HelperClient {
     }
 
     _spawn() {
-        const proc = Gio.Subprocess.new(['/usr/bin/env', 'python3', this._path],
-            Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+        const launcher = new Gio.SubprocessLauncher({ flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE });
+        for (const name of GLib.listenv()) {
+            if (name.startsWith('AUTHORA_') && !KEEP_ENV.has(name))
+                launcher.unsetenv(name);
+        }
+        for (const [name, value] of Object.entries(this._env))
+            launcher.setenv(name, value, true);
+        const proc = launcher.spawnv([...PYTHON, this._path]);
         this._proc = proc;
         this._answered = false;
         this._cancel = new Gio.Cancellable();
