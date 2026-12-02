@@ -249,7 +249,14 @@ class Vault:
         self.state.reset_pin()
 
     def _verify_master(self, password: str) -> None:
-        self._unwrap(self._read()["master"], password_bytes(password))
+        """Check the master password with the same throttle and counters as a password unlock."""
+        self.state.check_password_throttle()
+        try:
+            self._unwrap(self._read()["master"], password_bytes(password))
+        except WrongPasswordError:
+            self.state.password_failed()
+            raise
+        self.state.password_ok()
 
     def change_password(self, old: str, new: str) -> None:
         self._need()
@@ -259,6 +266,7 @@ class Vault:
         doc = self._read()
         doc["master"] = self._wrap(password_bytes(new), self._dek)
         self._write(doc)
+        self._write(doc)  # second write rotates the old-password copy out of vault.json.bak
 
     def export_backup(self, password: str) -> str:
         """An Authora (VS Code) backup envelope of the entries, encrypted with the master password."""

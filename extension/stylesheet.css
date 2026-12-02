@@ -81,3 +81,8 @@
 .authora-actions { spacing: 4px; }
 .authora-act { border-radius: 10px; padding: 8px; color: #ddd; font-size: 13px; }
 .authora-act:hover { background-color: #454545; }
+
+/* The menu item is reactive only so GNOME doesn't dim it as "insensitive"; keep text at full colour. */
+.authora-item, .authora-item:insensitive { color: #eeeeee; }
+.authora-menu { color: #eeeeee; }
+.authora-issuer { color: #ffffff; }

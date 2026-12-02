@@ -11,6 +11,9 @@ var HelperClient = class HelperClient {
         this._queue = [];
         this._writing = false;
         this._nextId = 1;
+        this._destroyed = false;
+        this._answered = false;
+        /** onDied(answered): answered=false means it died before replying (e.g. python3-argon2 missing). */
         this.onDied = null;
     }
 
@@ -18,6 +21,7 @@ var HelperClient = class HelperClient {
         const proc = Gio.Subprocess.new(['/usr/bin/env', 'python3', this._path],
             Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
         this._proc = proc;
+        this._answered = false;
         this._cancel = new Gio.Cancellable();
         this._stdin = proc.get_stdin_pipe();
         this._stdout = new Gio.DataInputStream({ base_stream: proc.get_stdout_pipe(), close_base_stream: true });
@@ -41,6 +45,8 @@ var HelperClient = class HelperClient {
             } catch (e) {
                 logError(e, 'Authora: bad line from helper');
             }
+            if (msg)
+                this._answered = true;
             const p = msg && this._pending.get(msg.id);
             if (p) {
                 this._pending.delete(msg.id);
@@ -63,10 +69,12 @@ var HelperClient = class HelperClient {
             p.reject({ code: 'helper_died', message: 'The Authora helper stopped. Unlock again.' });
         this._pending.clear();
         if (this.onDied)
-            this.onDied();
+            this.onDied(this._answered);
     }
 
     request(op, args = {}) {
+        if (this._destroyed)
+            return Promise.reject({ code: 'closed', message: 'closed' });
         if (!this._proc) {
             try {
                 this._spawn();
@@ -100,6 +108,7 @@ var HelperClient = class HelperClient {
     }
 
     destroy() {
+        this._destroyed = true;
         const proc = this._proc;
         this._proc = null;
         this.onDied = null;

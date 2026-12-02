@@ -76,9 +76,9 @@ var LockedView = class LockedView {
             this._lockBoxes(boxes, msg, locked);
     }
 
-    _lockBoxes(boxes, msg, ms) {
+    _lockBoxes(boxes, msg, ms, note = '') {
         boxes.setDisabled(true);
-        this._countdown(msg, ms, t => `PIN locked · try again in ${t}`, () => {
+        this._countdown(msg, ms, t => `PIN locked · try again in ${t}${note}`, () => {
             boxes.setDisabled(false);
             boxes.focus();
         });
@@ -103,12 +103,12 @@ var LockedView = class LockedView {
             if (e.code === 'pin_locked')
                 return this._lockBoxes(boxes, msg, e.waitMs);
             if (e.code === 'wrong_pin') {
-                if (e.failures >= 6)
-                    msg.text = `Wrong PIN · ${9 - e.failures} more wrong PIN${9 - e.failures === 1 ? '' : 's'} will erase it`;
-                else if (e.triesBeforeLock > 0)
-                    msg.text = `Wrong PIN · ${e.triesBeforeLock} tr${e.triesBeforeLock === 1 ? 'y' : 'ies'} before a 1-minute lock`;
-                else
-                    return this._lockBoxes(boxes, msg, 60000);
+                const left = 9 - e.failures;
+                const eraseNote = e.failures >= 6 ? ` · ${left} more wrong PIN${left === 1 ? '' : 's'} will erase it` : '';
+                if (e.triesBeforeLock === 0)
+                    return this._lockBoxes(boxes, msg, 60000, eraseNote);
+                msg.text = e.failures >= 6 ? `Wrong PIN${eraseNote}`
+                    : `Wrong PIN · ${e.triesBeforeLock} tr${e.triesBeforeLock === 1 ? 'y' : 'ies'} before a 1-minute lock`;
                 return;
             }
             msg.text = e.message || 'Something went wrong';

@@ -70,6 +70,7 @@ var SetupView = class SetupView {
                 const password = this._password;
                 return this._ctx.client.request('setup', { password, pin }).then(() => {
                     this._password = null;
+                    this._ctx.markUnlocked(); // arm auto-lock even if the menu closes on "All set"
                 });
             },
             onDone: () => this._showDone(),

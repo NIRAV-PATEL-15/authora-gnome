@@ -16,10 +16,14 @@ function summary(r) {
 }
 
 var AddView = class AddView {
-    constructor(ctx) {
+    /** opts.passwordFor = { path, message }: open straight on the backup-password form. */
+    constructor(ctx, opts = {}) {
         this._ctx = ctx;
         this.actor = ui.vbox('authora-view');
-        this._menu();
+        if (opts.passwordFor)
+            this._askBackupPassword(opts.passwordFor.path, opts.passwordFor.message);
+        else
+            this._menu();
     }
 
     _swap(children, back) {
@@ -145,14 +149,16 @@ var AddView = class AddView {
         try {
             this._done(await this._ctx.client.request('import', password ? { path, password } : { path }));
         } catch (e) {
-            if (e.code === 'needs_password' || e.code === 'wrong_password')
-                return this._askBackupPassword(path, e.code === 'wrong_password' ? 'Wrong backup password' : '');
+            if (e.code === 'needs_password' || e.code === 'wrong_password') {
+                const message = e.code === 'wrong_password' ? 'Wrong backup password' : '';
+                // The zenity dialog closed the menu: reopen it on the password form.
+                return this._ctx.openWith(() => new AddView(this._ctx, { passwordFor: { path, message } }));
+            }
             this._ctx.notify(e.message || 'Import failed');
         }
     }
 
     _askBackupPassword(path, message) {
-        this._ctx.open();
         const pw = ui.entry('Backup password', { password: true, onActivate: () => go() });
         const go = () => {
             const p = pw.text;
@@ -163,10 +169,13 @@ var AddView = class AddView {
         this._swap([ui.centered(ui.label('Encrypted backup', 'authora-title')),
             ui.centered(ui.label(GLib.path_get_basename(path), 'authora-sub')), pw,
             ui.centered(ui.label(message, 'authora-msg')), ui.button('Import', 'authora-btn primary', go)], () => this._menu());
-        ui.focus(pw);
+        this._focusPw = pw;
     }
 
-    onShow() {}
+    onShow() {
+        if (this._focusPw)
+            ui.focus(this._focusPw);
+    }
 
     onHide() {}
 

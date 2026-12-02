@@ -178,3 +178,24 @@ class VaultTests(unittest.TestCase):
             self.v.export_backup("Wrong#123")
         out = json.loads(self.v.export_backup(PW))
         self.assertEqual(open_envelope(out, PW)["entries"][0]["secret"], SECRET)
+
+
+class ReviewFixes(VaultTests):
+    def test_old_master_password_does_not_open_bak_after_change(self):
+        self.setup_vault()
+        self.v.unlock_pin(PIN)
+        self.v.change_password(PW, "Better#2")
+        bak = json.load(open(os.path.join(self.dir, "vault.json.bak")))
+        from authora_helper.crypto import derive_key, decrypt, password_bytes
+        with self.assertRaises(WrongPasswordError):
+            decrypt(bak["master"], derive_key(password_bytes(PW), bak["master"]["kdf"]))
+
+    def test_master_password_checks_are_throttled_while_unlocked(self):
+        self.setup_vault()
+        self.v.unlock_pin(PIN)
+        from authora_helper.state import Throttled
+        for _ in range(3):
+            with self.assertRaises(WrongPasswordError):
+                self.v.change_password("Guess#123", "Better#2")
+        with self.assertRaises(Throttled):
+            self.v.export_backup(PW)

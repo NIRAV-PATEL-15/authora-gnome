@@ -128,7 +128,7 @@ var ListView = class ListView {
         meta.add_child(issuer);
         meta.add_child(account);
         const code = new St.Label({ text: fmt(e.code), style_class: 'authora-code', y_align: Clutter.ActorAlign.CENTER });
-        const ring = new Ring(22);
+        const ring = new Ring(28);
         ring.actor.y_align = Clutter.ActorAlign.CENTER;
         const line = ui.hbox('authora-row-line');
         [av, meta, code].forEach(a => line.add_child(a));
@@ -228,7 +228,7 @@ var ListView = class ListView {
             if (e.counterBased)
                 continue;
             const rem = e.period - (Math.floor(now) % e.period);
-            row.ring.setProgress(rem / e.period, rem <= 5);
+            row.ring.setProgress(rem / e.period, rem <= 5, rem);
             const counter = Math.floor(now / e.period);
             if (row.counter !== undefined && row.counter !== counter)
                 boundary = true;

@@ -32,12 +32,26 @@ const assert = (ok, msg) => { if (!ok) throw new Error(`FAIL: ${msg}`); print(`o
         await c.request('unlockPin', { pin: '482913' });
         assert((await c.request('status')).state === 'unlocked', 'PIN unlock');
         // Helper death: pending requests reject, onDied fires, next request respawns.
-        let died = false;
-        c.onDied = () => (died = true);
+        let died = false, lastAnswered = null;
+        c.onDied = answered => { died = true; lastAnswered = answered; };
         c._proc.force_exit();
         await new Promise(r => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => { r(); return false; }));
         assert(died, 'onDied fired');
         assert((await c.request('status')).state === 'locked', 'respawned helper starts locked');
+        // A helper that dies before answering must not be reported as a mid-session crash
+        // (the indicator would re-route and respawn it in a tight loop).
+        const bad = new HelperClient('/nonexistent/authora-helper');
+        let answeredBeforeDeath = null;
+        bad.onDied = answered => (answeredBeforeDeath = answered);
+        const e2 = await bad.request('status').catch(e => e);
+        await new Promise(r => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => { r(); return false; }));
+        assert(e2.code === 'helper_died' && answeredBeforeDeath === false, 'startup death reported as answered=false');
+        bad.destroy();
+        assert(died === true && lastAnswered === true, 'mid-session death reported as answered=true');
+        const after = await c.request('status').catch(e => e);
+        c.destroy();
+        const refused = await c.request('status').catch(e => e);
+        assert(after.state === 'locked' && refused.code === 'closed', 'destroyed client refuses requests');
         print('ALL PASSED');
     } catch (e) {
         printerr(e.message || JSON.stringify(e));

@@ -11,7 +11,7 @@ import time
 
 from .crypto import FAST_KDF, WrongPasswordError
 from .importers import UnsupportedEncrypted, dedupe, import_any
-from .keyring import MemoryPepperStore, SecretPepperStore
+from .keyring import KeyringError, MemoryPepperStore, SecretPepperStore
 from .otp import code_period, generate_code, is_counter_based, new_entry, remaining_seconds, validate_secret
 from .qr import decode_png
 from .state import PinLocked, State, Throttled
@@ -189,7 +189,7 @@ class Server:
     def handle(self, line: str) -> dict:
         try:
             req = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return {"id": None, "ok": False, "error": {"code": "bad_request", "message": "Not JSON"}}
         rid = req.get("id") if isinstance(req, dict) else None
         if not isinstance(req, dict) or not isinstance(rid, int) or not isinstance(req.get("op"), str):
@@ -221,6 +221,8 @@ class Server:
             return {"code": "locked", "message": str(e)}
         if isinstance(e, UnsupportedEncrypted):
             return {"code": "unsupported_encrypted", "message": str(e)}
+        if isinstance(e, KeyringError):
+            return {"code": "keyring", "message": str(e)}
         if isinstance(e, KeyError):
             return {"code": "not_found", "message": "Account not found"}
         if isinstance(e, ValueError) and str(e) in ("password_rules", "pin_format", "weak_pin", "exists"):
@@ -245,10 +247,15 @@ def build_vault() -> Vault:
 def main():
     os.umask(0o077)
     server = Server(build_vault())
-    for line in sys.stdin:
+    for raw in sys.stdin.buffer:
+        line = raw.decode("utf-8", errors="replace")
         if not line.strip():
             continue
-        sys.stdout.write(json.dumps(server.handle(line)) + "\n")
+        try:
+            reply = server.handle(line)
+        except Exception:  # noqa: BLE001 — never die on one bad request
+            reply = {"id": None, "ok": False, "error": {"code": "internal", "message": "Something went wrong"}}
+        sys.stdout.write(json.dumps(reply) + "\n")
         sys.stdout.flush()
 
 

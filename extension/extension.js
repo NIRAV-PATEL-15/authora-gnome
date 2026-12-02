@@ -26,10 +26,11 @@ class AuthoraIndicator extends PanelMenu.Button {
         this._unlocked = false;
         this._settings = { autoLockMinutes: 15, clipboardClearSeconds: 30 };
         this._clipTimer = 0;
+        this._pending = null;
 
         this.add_child(ui.icon('authora-symbolic.svg', 16, 'system-status-icon'));
         this._host = new St.BoxLayout({ vertical: true, style_class: 'authora-menu', x_expand: true });
-        const item = new PopupMenu.PopupBaseMenuItem({ reactive: false, can_focus: false, style_class: 'authora-item' });
+        const item = new PopupMenu.PopupBaseMenuItem({ reactive: true, activate: false, hover: false, can_focus: false, style_class: 'authora-item' });
         item.add_child(this._host);
         this.menu.addMenuItem(item);
         this.menu.actor.add_style_class_name('authora-popup');
@@ -51,12 +52,22 @@ class AuthoraIndicator extends PanelMenu.Button {
             notify: text => Main.notify('Authora', text),
             touch: () => (this._lastActivity = Date.now()),
             settingsChanged: s => (this._settings = s),
-            open: () => this.menu.open(),
+            /** Reopen the menu straight into a view (e.g. after a zenity dialog closed it). */
+            openWith: factory => {
+                this._pending = factory;
+                this.menu.open();
+            },
+            markUnlocked: () => {
+                this._unlocked = true;
+                this._lastActivity = Date.now();
+            },
         };
 
-        client.onDied = () => {
+        client.onDied = answered => {
             this._unlocked = false;
-            if (this.menu.isOpen)
+            // A helper that died before answering (e.g. python3-argon2 missing) already shows the
+            // error view via the failed request; re-routing would respawn it in a tight loop.
+            if (answered && this.menu.isOpen)
                 this._route();
         };
         this._idleTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
@@ -97,6 +108,10 @@ class AuthoraIndicator extends PanelMenu.Button {
             return this._show({ actor: box, destroy: () => box.destroy() });
         }
         this._unlocked = st.state === 'unlocked';
+        const pending = this._pending;
+        this._pending = null;
+        if (pending && st.state === 'unlocked')
+            return this._show(pending());
         if (st.state === 'setup')
             this._show(new SetupView(this.ctx));
         else if (st.state === 'locked')
@@ -124,6 +139,7 @@ class AuthoraIndicator extends PanelMenu.Button {
     }
 
     _onOpen() {
+        this._checkIdle();
         this._lastActivity = Date.now();
         this._route();
     }

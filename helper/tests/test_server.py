@@ -125,3 +125,20 @@ class Server(unittest.TestCase):
         h.ok("changePassword", old="Secret#1", new="Better#2")
         h.ok("lock")
         h.ok("unlockPin", pin="730215")
+
+
+class ServerRobustness(unittest.TestCase):
+    def test_invalid_utf8_and_deep_json_do_not_kill_helper(self):
+        h = Helper()
+        try:
+            h.p.stdin.close()
+            h.p.stdout.close()
+            env = dict(os.environ, AUTHORA_DATA_DIR=h.dir, AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1")
+            p = subprocess.Popen([HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+            out, _ = p.communicate(b"\xff\xfe bad\n" + b"[" * 100000 + b"\n" + b'{"id": 7, "op": "status"}\n', timeout=20)
+            lines = [json.loads(x) for x in out.decode().splitlines()]
+            self.assertEqual([l["error"]["code"] for l in lines[:2]], ["bad_request", "bad_request"])
+            self.assertEqual((lines[2]["id"], lines[2]["ok"]), (7, True))
+        finally:
+            h.p.wait(5)
+            h.p.stderr.close()
