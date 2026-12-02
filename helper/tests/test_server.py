@@ -1,0 +1,127 @@
+import base64
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HELPER = os.path.join(HERE, "..", "authora-helper")
+FIX = os.path.join(HERE, "fixtures")
+URI = "otpauth://totp/GitHub:me?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
+
+
+class Helper:
+    def __init__(self):
+        self.dir = tempfile.mkdtemp()
+        env = dict(os.environ, AUTHORA_DATA_DIR=self.dir, AUTHORA_FAST_KDF="1", AUTHORA_MEMORY_KEYRING="1")
+        self.p = subprocess.Popen([HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  env=env, text=True, bufsize=1)
+        self.n = 0
+
+    def raw(self, line):
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())
+
+    def call(self, op, **args):
+        self.n += 1
+        r = self.raw(json.dumps({"id": self.n, "op": op, **args}))
+        assert r["id"] == self.n, r
+        return r
+
+    def ok(self, op, **args):
+        r = self.call(op, **args)
+        assert r["ok"], r
+        return r["result"]
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(5)
+        self.p.stdout.close()
+        self.p.stderr.close()
+
+
+class Server(unittest.TestCase):
+    def setUp(self):
+        self.h = Helper()
+
+    def tearDown(self):
+        self.h.close()
+
+    def test_full_flow(self):
+        h = self.h
+        self.assertEqual(h.ok("status")["state"], "setup")
+        r = h.call("setup", password="weak", pin="482913")
+        self.assertEqual(r["error"]["code"], "password_rules")
+        h.ok("setup", password="Secret#1", pin="482913")
+        st = h.ok("status")
+        self.assertEqual((st["state"], st["pin"]["available"]), ("unlocked", True))
+        self.assertEqual(h.ok("list")["entries"], [])
+        self.assertEqual(h.ok("addUri", text=URI), {"added": 1, "duplicates": 0, "failed": 0})
+        self.assertEqual(h.ok("addUri", text=URI)["duplicates"], 1)
+        [e] = h.ok("list")["entries"]
+        self.assertRegex(e["code"], r"^\d{6}$")
+        self.assertTrue(1 <= e["remaining"] <= 30)
+        self.assertNotIn("secret", e)
+        self.assertEqual(h.ok("copy", entryId=e["id"])["code"], e["code"])
+        h.ok("lock")
+        self.assertEqual(h.call("list")["error"]["code"], "locked")
+        errs = [h.call("unlockPin", pin="000001")["error"] for _ in range(3)]
+        self.assertEqual([x["triesBeforeLock"] for x in errs], [2, 1, 0])
+        locked = h.call("unlockPin", pin="482913")["error"]
+        self.assertEqual(locked["code"], "pin_locked")
+        self.assertGreater(locked["waitMs"], 0)
+        self.assertGreater(h.ok("status")["pin"]["lockedMs"], 0)
+        h.ok("unlockPassword", password="Secret#1")
+        self.assertEqual(h.ok("status")["pin"]["failures"], 0)
+
+    def test_bad_lines_do_not_kill_helper(self):
+        h = self.h
+        self.assertEqual(h.raw("nonsense")["error"]["code"], "bad_request")
+        self.assertEqual(h.raw("{}")["error"]["code"], "bad_request")
+        self.assertEqual(h.raw('{"id": 1, "op": "zzz"}')["error"]["code"], "unknown_op")
+        self.assertEqual(h.raw('{"id": 2, "op": "setup", "password": 5, "pin": []}')["error"]["code"], "bad_request")
+        self.assertEqual(h.ok("status")["state"], "setup")
+
+    def test_qr_import_export_settings(self):
+        h = self.h
+        h.ok("setup", password="Secret#1", pin="482913")
+        png = base64.b64encode(open(os.path.join(FIX, "qr-otpauth.png"), "rb").read()).decode()
+        self.assertEqual(h.ok("addQr", pngBase64=png)["added"], 1)
+        self.assertEqual(h.call("addQr", pngBase64=base64.b64encode(b"x").decode())["error"]["code"], "no_qr")
+        backup = os.path.join(FIX, "authora-backup.json")
+        self.assertEqual(h.call("import", path=backup)["error"]["code"], "needs_password")
+        self.assertEqual(h.call("import", path=backup, password="bad")["error"]["code"], "wrong_password")
+        self.assertEqual(h.ok("import", path=backup, password="Fixture#1")["added"], 6)
+        out = os.path.join(h.dir, "out.authora")
+        self.assertEqual(h.call("export", path=out, password="Wrong#999")["error"]["code"], "wrong_password")
+        h.ok("export", path=out, password="Secret#1")
+        self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
+        self.assertEqual(h.ok("getSettings"), {"autoLockMinutes": 15, "clipboardClearSeconds": 30})
+        h.ok("setSetting", key="autoLockMinutes", value=5)
+        self.assertEqual(h.call("setSetting", key="autoLockMinutes", value=7)["error"]["code"], "bad_request")
+        self.assertEqual(h.ok("getSettings")["autoLockMinutes"], 5)
+
+    def test_entry_ops_and_manual(self):
+        h = self.h
+        h.ok("setup", password="Secret#1", pin="482913")
+        r = h.ok("addManual", entry={"issuer": "Bank", "account": "card", "secret": "JBSWY3DPEHPK3PXP", "type": "hotp"})
+        self.assertEqual(r["added"], 1)
+        self.assertEqual(h.call("addManual", entry={"issuer": "X", "secret": "!!!"})["error"]["code"], "bad_request")
+        [e] = h.ok("list")["entries"]
+        self.assertTrue(e["counterBased"])
+        self.assertIsNone(e["remaining"])
+        before = e["code"]
+        h.ok("next", entryId=e["id"])
+        self.assertNotEqual(h.ok("list")["entries"][0]["code"], before)
+        h.ok("update", entryId=e["id"], issuer="Bank2", account="c")
+        self.assertEqual(h.ok("list")["entries"][0]["issuer"], "Bank2")
+        self.assertEqual(h.call("delete", entryId="nope")["error"]["code"], "not_found")
+        h.ok("delete", entryId=e["id"])
+        self.assertEqual(h.ok("list")["entries"], [])
+        self.assertEqual(h.call("setPin", pin="123456")["error"]["code"], "weak_pin")
+        h.ok("setPin", pin="730215")
+        h.ok("changePassword", old="Secret#1", new="Better#2")
+        h.ok("lock")
+        h.ok("unlockPin", pin="730215")

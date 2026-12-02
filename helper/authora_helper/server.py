@@ -1,0 +1,256 @@
+"""JSON-lines server on stdin/stdout. One request per line, answered in order:
+  -> {"id": 1, "op": "status"}
+  <- {"id": 1, "ok": true, "result": {...}}  |  {"id": 1, "ok": false, "error": {"code": ..., "message": ...}}
+stdout carries protocol lines only. Nothing secret is ever logged."""
+import base64
+import binascii
+import json
+import os
+import sys
+import time
+
+from .crypto import FAST_KDF, WrongPasswordError
+from .importers import UnsupportedEncrypted, dedupe, import_any
+from .keyring import MemoryPepperStore, SecretPepperStore
+from .otp import code_period, generate_code, is_counter_based, new_entry, remaining_seconds, validate_secret
+from .qr import decode_png
+from .state import PinLocked, State, Throttled
+from .vault import PinUnavailable, Vault, VaultLocked, WrongPin
+
+SECRET_FIELDS = {"password", "pin", "old", "new", "entry", "text", "pngBase64"}
+MAX_FILE = 2_000_000
+
+
+class Fail(Exception):
+    def __init__(self, code, message, **extra):
+        super().__init__(message)
+        self.code, self.extra = code, extra
+
+
+def _str(args, key, required=True, max_len=4096):
+    v = args.get(key)
+    if v is None and not required:
+        return None
+    if not isinstance(v, str) or len(v) > max_len:
+        raise Fail("bad_request", f"'{key}' must be a string")
+    return v
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+class Server:
+    def __init__(self, vault: Vault):
+        self.v = vault
+
+    # ---- views ----
+    def _entry_view(self, e, now):
+        try:
+            code = generate_code(e, now)
+        except ValueError:
+            code = ""
+        cb = is_counter_based(e.type)
+        return {"id": e.id, "issuer": e.issuer, "account": e.account, "type": e.type, "digits": e.digits,
+                "period": code_period(e), "counterBased": cb, "pinned": e.pinned, "code": code,
+                "remaining": None if cb else remaining_seconds(code_period(e), now)}
+
+    def _add(self, entries, failed=0):
+        added, dup = dedupe(self.v.entries(), entries)
+        if added:
+            self.v.add(*added)
+        return {"added": len(added), "duplicates": dup, "failed": failed}
+
+    # ---- ops ----
+    def op_status(self, a):
+        exists = self.v.exists()
+        st = self.v.state.pin_status()
+        return {"state": "setup" if not exists else "unlocked" if self.v.is_unlocked else "locked",
+                "pin": {"available": exists and self.v.has_pin(), **st},
+                "passwordWaitMs": self.v.state.password_wait_ms()}
+
+    def op_setup(self, a):
+        self.v.setup(_str(a, "password", max_len=1024), _str(a, "pin", max_len=16))
+        return {}
+
+    def op_unlockPin(self, a):
+        self.v.unlock_pin(_str(a, "pin", max_len=16))
+        return {}
+
+    def op_unlockPassword(self, a):
+        self.v.unlock_password(_str(a, "password", max_len=1024))
+        return {}
+
+    def op_lock(self, a):
+        self.v.lock()
+        return {}
+
+    def op_list(self, a):
+        now = now_ms()
+        return {"entries": [self._entry_view(e, now) for e in self.v.entries()], "now": now}
+
+    def _find(self, eid):
+        for e in self.v.entries():
+            if e.id == eid:
+                return e
+        raise KeyError(eid)
+
+    def op_copy(self, a):
+        e = self._find(_str(a, "entryId", max_len=64))
+        return {"code": generate_code(e, now_ms())}
+
+    def op_addManual(self, a):
+        p = a.get("entry")
+        if not isinstance(p, dict):
+            raise Fail("bad_request", "'entry' must be an object")
+        e = new_entry(**{k: p.get(k) for k in ("issuer", "account", "secret", "type", "algorithm", "digits", "period", "counter")})
+        try:
+            validate_secret(e)
+        except ValueError:
+            raise Fail("bad_request", "That secret key isn't valid") from None
+        return self._add([e])
+
+    def _add_text(self, text):
+        r = import_any(text, None)
+        if r.needs_password:
+            raise Fail("needs_password", "This backup is encrypted")
+        if not r.entries and not r.failed:
+            raise Fail("bad_request", "No accounts found in that text")
+        return self._add(r.entries, r.failed)
+
+    def op_addUri(self, a):
+        return self._add_text(_str(a, "text", max_len=MAX_FILE))
+
+    def op_addQr(self, a):
+        try:
+            png = base64.b64decode(_str(a, "pngBase64", max_len=20_000_000), validate=True)
+        except binascii.Error:
+            raise Fail("bad_request", "Bad image data") from None
+        self.v.entries()  # must be unlocked before doing any work
+        text = decode_png(png)
+        if not text:
+            raise Fail("no_qr", "No QR code found in that image")
+        return self._add_text(text)
+
+    def op_update(self, a):
+        self.v.update(_str(a, "entryId", max_len=64), _str(a, "issuer", max_len=128), _str(a, "account", max_len=256))
+        return {}
+
+    def op_delete(self, a):
+        self.v.delete(_str(a, "entryId", max_len=64))
+        return {}
+
+    def op_next(self, a):
+        self.v.next_counter(_str(a, "entryId", max_len=64))
+        return {}
+
+    def op_setPin(self, a):
+        self.v.set_pin(_str(a, "pin", max_len=16))
+        return {}
+
+    def op_changePassword(self, a):
+        self.v.change_password(_str(a, "old", max_len=1024), _str(a, "new", max_len=1024))
+        return {}
+
+    def op_export(self, a):
+        path = _str(a, "path")
+        data = self.v.export_backup(_str(a, "password", max_len=1024))
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(data + "\n")
+        os.chmod(path, 0o600)
+        return {"path": path}
+
+    def op_import(self, a):
+        path = _str(a, "path")
+        password = _str(a, "password", required=False, max_len=1024)
+        self.v.entries()
+        if os.path.getsize(path) > MAX_FILE:
+            raise Fail("bad_request", "That file is too large to be a backup")
+        with open(path, encoding="utf-8", errors="replace") as f:
+            r = import_any(f.read(), password)
+        if r.needs_password:
+            raise Fail("needs_password", "This backup is encrypted")
+        if not r.entries and not r.failed:
+            raise Fail("bad_request", "No accounts found in that file")
+        return self._add(r.entries, r.failed)
+
+    def op_getSettings(self, a):
+        return self.v.state.settings()
+
+    def op_setSetting(self, a):
+        try:
+            self.v.state.set_setting(_str(a, "key", max_len=64), a.get("value"))
+        except ValueError:
+            raise Fail("bad_request", "Unsupported setting") from None
+        return self.v.state.settings()
+
+    # ---- dispatch ----
+    def handle(self, line: str) -> dict:
+        try:
+            req = json.loads(line)
+        except ValueError:
+            return {"id": None, "ok": False, "error": {"code": "bad_request", "message": "Not JSON"}}
+        rid = req.get("id") if isinstance(req, dict) else None
+        if not isinstance(req, dict) or not isinstance(rid, int) or not isinstance(req.get("op"), str):
+            return {"id": rid, "ok": False, "error": {"code": "bad_request", "message": "Need an integer id and an op"}}
+        fn = getattr(self, "op_" + req["op"], None)
+        if fn is None:
+            return {"id": rid, "ok": False, "error": {"code": "unknown_op", "message": f"Unknown op {req['op']}"}}
+        try:
+            return {"id": rid, "ok": True, "result": fn(req)}
+        except Exception as e:  # noqa: BLE001 — every failure becomes an error reply
+            return {"id": rid, "ok": False, "error": self._error(e, req)}
+
+    @staticmethod
+    def _error(e, req) -> dict:
+        if isinstance(e, Fail):
+            return {"code": e.code, "message": str(e), **e.extra}
+        if isinstance(e, WrongPin):
+            return {"code": "wrong_pin", "message": str(e), "triesBeforeLock": e.tries_before_lock,
+                    "failures": e.failures, "erased": e.erased}
+        if isinstance(e, PinLocked):
+            return {"code": "pin_locked", "message": str(e), "waitMs": e.wait_ms}
+        if isinstance(e, Throttled):
+            return {"code": "throttled", "message": str(e), "waitMs": e.wait_ms}
+        if isinstance(e, PinUnavailable):
+            return {"code": "pin_unavailable", "message": str(e)}
+        if isinstance(e, WrongPasswordError):
+            return {"code": "wrong_password", "message": "Wrong password"}
+        if isinstance(e, VaultLocked):
+            return {"code": "locked", "message": str(e)}
+        if isinstance(e, UnsupportedEncrypted):
+            return {"code": "unsupported_encrypted", "message": str(e)}
+        if isinstance(e, KeyError):
+            return {"code": "not_found", "message": "Account not found"}
+        if isinstance(e, ValueError) and str(e) in ("password_rules", "pin_format", "weak_pin", "exists"):
+            msg = {"password_rules": "Password doesn't meet the rules", "pin_format": "PIN must be 6 digits",
+                   "weak_pin": "Too easy to guess", "exists": "A vault already exists"}[str(e)]
+            return {"code": str(e) if str(e) != "exists" else "bad_request", "message": msg}
+        if isinstance(e, (ValueError, OSError)) and not (SECRET_FIELDS & set(req)):
+            return {"code": "bad_request", "message": str(e)}
+        sys.stderr.write(f"authora-helper: {type(e).__name__} in {req.get('op')}\n")
+        return {"code": "internal", "message": "Something went wrong"}
+
+
+def build_vault() -> Vault:
+    data = os.environ.get("AUTHORA_DATA_DIR") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "authora-gnome")
+    os.makedirs(data, mode=0o700, exist_ok=True)
+    pepper = MemoryPepperStore() if os.environ.get("AUTHORA_MEMORY_KEYRING") == "1" else SecretPepperStore()
+    cost = FAST_KDF if os.environ.get("AUTHORA_FAST_KDF") == "1" else None
+    return Vault(data, pepper, State(os.path.join(data, "state.json")), cost=cost)
+
+
+def main():
+    os.umask(0o077)
+    server = Server(build_vault())
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        sys.stdout.write(json.dumps(server.handle(line)) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
