@@ -85,6 +85,7 @@ rm -rf ~/.local/share/authora-gnome   # deletes your vault. Export a backup firs
 ## Daily use
 | To… | Do this |
 |---|---|
+| Open Authora from the keyboard | **Ctrl+Alt+2**, then type your PIN (or search and press Enter to copy). Esc closes |
 | Unlock | Click 🛡 and type your PIN |
 | Copy a code | Click the account, or type in search and press Enter |
 | Add an account | ＋ Add → QR from clipboard / Paste a link / Enter manually / Import file |
@@ -93,6 +94,13 @@ rm -rf ~/.local/share/authora-gnome   # deletes your vault. Export a backup firs
 | Get the next HOTP code | Click ↻ on the account |
 | Lock now | 🔒 Lock |
 | Change PIN or password, export, timings | ⚙ Settings |
+
+**Change the shortcut** (it takes effect immediately; Settings shows the current one):
+```bash
+gsettings --schemadir ~/.local/share/gnome-shell/extensions/authora@niravpatel15/schemas \
+  set org.gnome.shell.extensions.authora toggle-menu "['<Super><Alt>a']"
+# turn it off: ... toggle-menu "[]"      back to the default: ... reset ... toggle-menu
+```
 
 **Wrong PINs:** 3 wrong PINs lock the PIN for 1 minute. After 9 wrong PINs in a row, the PIN is erased and you
 unlock with your master password, then choose a new PIN. The master password always works. Repeated wrong passwords are

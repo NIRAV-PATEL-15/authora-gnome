@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.authora" path="/org/gnome/shell/extensions/authora/">
+    <key name="toggle-menu" type="as">
+      <default><![CDATA[['<Control><Alt>2']]]></default>
+      <summary>Open or close the Authora menu</summary>
+      <description>Keyboard shortcut that toggles the Authora top-bar menu.</description>
+    </key>
+  </schema>
+</schemalist>

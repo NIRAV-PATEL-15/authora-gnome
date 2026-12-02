@@ -86,3 +86,4 @@
 .authora-item, .authora-item:insensitive { color: #eeeeee; }
 .authora-menu { color: #eeeeee; }
 .authora-issuer { color: #ffffff; }
+.authora-shortcut { font-family: monospace; font-weight: bold; color: #78aeed; }

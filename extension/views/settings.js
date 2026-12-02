@@ -10,6 +10,21 @@ const { PinSetupView } = Me.imports.views.pinSetup;
 const { fadeIn, shake } = Me.imports.anim;
 const { Life } = Me.imports.life;
 
+/** The toggle-menu accelerator as people write it, e.g. "<Control><Alt>2" → "Ctrl+Alt+2". */
+function shortcutText() {
+    let accels = [];
+    try {
+        accels = imports.misc.extensionUtils.getSettings().get_strv('toggle-menu');
+    } catch (e) { /* schema missing */ }
+    if (!accels.length || !accels[0])
+        return 'None';
+    const names = { Control: 'Ctrl', Primary: 'Ctrl', Alt: 'Alt', Super: 'Super', Shift: 'Shift', Meta: 'Meta' };
+    const a = accels[0];
+    const mods = [...a.matchAll(/<([^>]+)>/g)].map(m => names[m[1]] || m[1]);
+    const key = a.replace(/<[^>]+>/g, '');
+    return [...mods, key.length === 1 ? key.toUpperCase() : key].join('+');
+}
+
 const LOCK = [1, 5, 15, 30, 60, 0];
 const CLIP = [15, 30, 60, 0];
 
@@ -75,6 +90,7 @@ var SettingsView = class SettingsView {
             this._row('Backup', 'Encrypted file, opens with your master password', act('Export', () => this._export())),
             this._row('Auto-lock', 'After no use', cyc('autoLockMinutes', LOCK, v => (v ? (v < 60 ? `${v} min` : '1 hour') : 'Never'))),
             this._row('Clear copied code', 'From the clipboard', cyc('clipboardClearSeconds', CLIP, v => (v ? `${v} s` : 'Never'))),
+            this._row('Keyboard shortcut', 'Opens this menu (change it with gsettings, see README)', ui.label(shortcutText(), 'authora-shortcut')),
         ], () => this._ctx.showList());
     }
 

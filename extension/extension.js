@@ -1,6 +1,6 @@
 'use strict';
 // Authora for GNOME: 2FA codes in the top bar. All secrets live in the Python helper.
-const { GObject, St, GLib } = imports.gi;
+const { GObject, St, GLib, Meta, Shell } = imports.gi;
 const Main = imports.ui.main;
 const PanelMenu = imports.ui.panelMenu;
 const PopupMenu = imports.ui.popupMenu;
@@ -227,9 +227,16 @@ class Extension {
         this._client = new HelperClient(helper);
         this._indicator = new Indicator(this._client);
         Main.panel.addToStatusArea('authora', this._indicator);
+        // Global shortcut (default Ctrl+Alt+2) toggles the menu; views focus the PIN boxes or search on open.
+        this._settings = ExtensionUtils.getSettings();
+        Main.wm.addKeybinding('toggle-menu', this._settings, Meta.KeyBindingFlags.NONE,
+            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP,
+            () => this._indicator && this._indicator.menu.toggle());
     }
 
     disable() {
+        Main.wm.removeKeybinding('toggle-menu');
+        this._settings = null;
         // Lock and stop the helper: nothing stays decrypted when the extension is off or the screen locks.
         if (this._indicator)
             this._indicator.destroy();
