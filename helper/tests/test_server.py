@@ -258,6 +258,39 @@ class TestKnobs(unittest.TestCase):
         self.assertEqual(v.cost["m"], 1024)
 
 
+class ImportErrors(unittest.TestCase):
+    def setUp(self):
+        self.h = Helper()
+        self.h.ok("setup", password="Secret#1", pin="482913")
+
+    def tearDown(self):
+        self.h.close()
+
+    def _import(self, content):
+        path = os.path.join(self.h.dir, "x.json")
+        with open(path, "w") as f:
+            f.write(content if isinstance(content, str) else json.dumps(content))
+        return self.h.call("import", path=path)
+
+    def test_bad_record_does_not_abort_import(self):
+        good = {"type": "totp", "secret": "JBSWY3DPEHPK3PXP", "label": "Good:me"}
+        r = self._import([good, {"type": "HOTP", "secret": "JBSWY3DPEHPK3PXP", "counter": 10 ** 400}])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["result"]["failed"], 0 if r["result"]["added"] == 2 else 1)
+        r = self._import({"services": [{"secret": "GEZDGNBVGY3TQOJQ", "name": "ok"}, 5]})
+        self.assertEqual((r["result"]["added"], r["result"]["failed"]), (1, 1))
+
+    def test_deep_nesting_is_bad_request(self):
+        r = self._import("[" * 100000 + "]" * 100000)
+        self.assertEqual(r["error"]["code"], "bad_request")
+
+    def test_parse_errors_use_fixed_messages(self):
+        r = self._import({"a": {"secret": "JBSWY3DPEHPK3PXP", "index": "²", "encrypted": False}, "b": 1})
+        self.assertTrue(r["ok"], r)
+        r = self._import({"foo": "bar"})
+        self.assertEqual(r["error"], {"code": "bad_request", "message": "That isn't a backup Authora can read"})
+
+
 class ServerRobustness(unittest.TestCase):
     def test_invalid_utf8_and_deep_json_do_not_kill_helper(self):
         h = Helper()

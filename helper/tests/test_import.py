@@ -87,3 +87,33 @@ class MigrationLimits(unittest.TestCase):
         uri = "otpauth-migration://offline?data=" + base64.b64encode(b"\x00" * (64 * 1024 + 1)).decode()
         with self.assertRaisesRegex(ValueError, "too large"):
             parse_migration(uri)
+
+
+class MalformedRecords(unittest.TestCase):
+    """One bad record is counted as failed; the good ones still import."""
+
+    def check(self, text, good=1, failed=1):
+        r = import_any(text if isinstance(text, str) else json.dumps(text), None)
+        self.assertEqual((len(r.entries), r.failed), (good, failed))
+        return r
+
+    # An out-of-range counter is normalised to 0 like any other out-of-range number (as in otp.ts).
+    def test_huge_counter_andotp(self):
+        r = self.check([{"type": "totp", "secret": S, "label": "Good:me"},
+                        {"type": "HOTP", "secret": S, "label": "Big:me", "counter": 10 ** 400}, 5], good=2)
+        self.assertEqual(r.entries[1].counter, 0)
+
+    def test_huge_counter_otpauth_line(self):
+        r = self.check(f"otpauth://totp/A:b?secret={S}\notpauth://hotp/B:c?secret={S}&counter=" + "9" * 400 +
+                       "\notpauth://totp/C?secret=@@@", good=2)
+        self.assertEqual(r.entries[1].counter, 0)
+
+    def test_non_dict_2fas_service(self):
+        self.check({"services": [{"secret": S, "name": "ok"}, 5, "x", None]}, failed=3)
+
+    def test_non_dict_aegis_entry(self):
+        self.check({"db": {"entries": [{"type": "totp", "info": {"secret": S}, "issuer": "ok"}, 7, {"info": 3}]}}, failed=2)
+
+    def test_chrome_unicode_index(self):
+        r = import_any(json.dumps({"a": {"secret": S, "index": "²"}, "b": {"secret": S, "issuer": "B", "index": "1"}}), None)
+        self.assertEqual(len(r.entries), 2)

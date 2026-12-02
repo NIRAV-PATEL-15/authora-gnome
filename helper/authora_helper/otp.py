@@ -41,7 +41,7 @@ def is_counter_based(t: str) -> bool:
 def _num(v):
     try:
         n = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: an int too large for a float
         return None
     return n if math.isfinite(n) else None
 

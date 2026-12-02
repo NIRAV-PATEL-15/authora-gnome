@@ -11,7 +11,7 @@ import sys
 import time
 
 from .crypto import FAST_KDF, WrongPasswordError
-from .importers import UnsupportedEncrypted, dedupe, import_any
+from .importers import BadBackup, UnsupportedEncrypted, dedupe, import_any
 from .keyring import KeyringError, MemoryPepperStore, SecretPepperStore
 from .otp import code_period, generate_code, is_counter_based, new_entry, remaining_seconds, validate_secret
 from .qr import QrDecoderMissing, decode_png
@@ -139,8 +139,18 @@ class Server:
             raise Fail("bad_request", "That secret key isn't valid") from None
         return self._add([e])
 
+    @staticmethod
+    def _import(text, password, what):
+        """import_any with fixed, readable errors: a malformed file never surfaces Python exception text."""
+        try:
+            return import_any(text, password)
+        except BadBackup as e:
+            raise Fail("bad_request", str(e)) from None
+        except (ValueError, TypeError, AttributeError, OverflowError, RecursionError, KeyError):
+            raise Fail("bad_request", f"That {what} isn't something Authora can read") from None
+
     def _add_text(self, text):
-        r = import_any(text, None)
+        r = self._import(text, None, "text")
         if r.needs_password:
             raise Fail("needs_password", "This backup is encrypted")
         if not r.entries and not r.failed:
@@ -197,7 +207,7 @@ class Server:
         path = _str(a, "path")
         password = _str(a, "password", required=False, max_len=1024)
         self.v.entries()
-        r = import_any(_read_backup(path).decode("utf-8", errors="replace"), password)
+        r = self._import(_read_backup(path).decode("utf-8", errors="replace"), password, "file")
         if r.needs_password:
             raise Fail("needs_password", "This backup is encrypted")
         if not r.entries and not r.failed:
