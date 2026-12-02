@@ -1,5 +1,7 @@
 """QR decoding via a short-lived `gjs` subprocess running jsQR (no Python QR library needed)."""
 import os
+import resource
+import struct
 import subprocess
 import tempfile
 
@@ -20,13 +22,39 @@ def _script():
     raise FileNotFoundError("decode.js not found")
 
 
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+MAX_SIDE = 4096           # px; a QR screenshot never needs more, and it bounds the decoded pixel buffer
+DECODER_DATA_LIMIT = 1 << 30  # bytes of heap the decoder may use (RLIMIT_DATA)
+
+
+def png_size(png: bytes):
+    """(width, height) from the IHDR chunk, or None if this isn't a PNG."""
+    if len(png) < 24 or not png.startswith(PNG_MAGIC) or png[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">II", png[16:24])
+
+
+def _acceptable(png: bytes) -> bool:
+    size = png_size(png)
+    return size is not None and all(0 < n <= MAX_SIDE for n in size)
+
+
+def _limit_memory():
+    # RLIMIT_DATA rather than RLIMIT_AS: SpiderMonkey reserves >2 GiB of address space at start-up
+    # (PROT_NONE, never committed), so an address-space cap low enough to matter stops gjs starting at all.
+    resource.setrlimit(resource.RLIMIT_DATA, (DECODER_DATA_LIMIT, DECODER_DATA_LIMIT))
+
+
 def decode_png(png: bytes, gjs: str = "gjs", script: str = None, timeout: float = 10.0):
-    """Return the QR text in the image, or None."""
+    """Return the QR text in the image, or None. Only PNGs up to MAX_SIDE x MAX_SIDE are handed to the decoder."""
+    if not _acceptable(png):
+        return None
     fd, path = tempfile.mkstemp(suffix=".png")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(png)
-        r = subprocess.run([gjs, script or _script(), path], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([gjs, script or _script(), path], capture_output=True, text=True,
+                           timeout=timeout, preexec_fn=_limit_memory)
         text = r.stdout.strip()
         return text or None
     except (OSError, subprocess.SubprocessError):

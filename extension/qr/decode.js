@@ -7,13 +7,57 @@ const here = Gio.File.new_for_path(imports.system.programInvocationName).get_par
 imports.searchPath.unshift(here.get_parent().get_path());
 const jsQR = imports.vendor.jsQR.jsQR;
 
+// Same cap as the helper checks before spawning us; enforced again here from the decoder's own view.
+const MAX_SIDE = 4096;
+const CHUNK = 64 * 1024;
+
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** Width and height from the IHDR chunk, or null if this isn't a PNG. */
+function pngSize(b) {
+    if (b.length < 24 || PNG_MAGIC.some((v, i) => b[i] !== v) || String.fromCharCode(...b.subarray(12, 16)) !== 'IHDR')
+        return null;
+    const be32 = o => ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3];
+    return [be32(16), be32(20)];
+}
+
+/** PNG only (no other gdk-pixbuf loader ever sees the bytes), and never more than MAX_SIDE per side.
+ * The size is checked before the loader sees any bytes: the PNG loader allocates the whole pixbuf as soon
+ * as it has read the header, so size-prepared alone comes too late to stop a decompression bomb. */
+function loadPng(bytes) {
+    const size = pngSize(bytes);
+    if (!size || size.some(n => n <= 0 || n > MAX_SIDE))
+        return null;
+    const loader = GdkPixbuf.PixbufLoader.new_with_type('png');
+    let tooBig = false;
+    loader.connect('size-prepared', (_l, w, h) => {
+        if (w <= 0 || h <= 0 || w > MAX_SIDE || h > MAX_SIDE)
+            tooBig = true;
+    });
+    try {
+        for (let off = 0; off < bytes.length && !tooBig; off += CHUNK)
+            loader.write(bytes.subarray(off, off + CHUNK));
+    } catch (e) {
+        tooBig = true;
+    }
+    try {
+        loader.close();
+    } catch (e) {
+        return null;
+    }
+    return tooBig ? null : loader.get_pixbuf();
+}
+
 function main([path]) {
     let pb;
     try {
-        pb = GdkPixbuf.Pixbuf.new_from_file(path);
+        const [, bytes] = GLib.file_get_contents(path);
+        pb = loadPng(bytes);
     } catch (e) {
         return 0;
     }
+    if (!pb)
+        return 0;
     if (!pb.get_has_alpha())
         pb = pb.add_alpha(false, 0, 0, 0);
     // Large screenshots decode slowly; QR codes survive downscaling well.
