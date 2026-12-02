@@ -26,6 +26,7 @@ class AuthoraIndicator extends PanelMenu.Button {
         this._unlocked = false;
         this._settings = { autoLockMinutes: 15, clipboardClearSeconds: 30 };
         this._clipTimer = 0;
+        this._clipClear = null;
         this._pending = null;
 
         this.add_child(ui.icon('authora-symbolic.svg', 16, 'system-status-icon'));
@@ -170,13 +171,20 @@ class AuthoraIndicator extends PanelMenu.Button {
         if (this._clipTimer)
             GLib.source_remove(this._clipTimer);
         this._clipTimer = 0;
+        this._clipClear = null;
         if (secs > 0) {
-            this._clipTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, secs, () => {
-                this._clipTimer = 0;
+            // Clear only if the clipboard still holds our code (never wipe something the user copied since).
+            this._clipClear = () => {
+                this._clipClear = null;
                 cb.get_text(St.ClipboardType.CLIPBOARD, (_c, text) => {
                     if (text === code)
                         cb.set_text(St.ClipboardType.CLIPBOARD, '');
                 });
+            };
+            this._clipTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, secs, () => {
+                this._clipTimer = 0;
+                if (this._clipClear)
+                    this._clipClear();
                 return GLib.SOURCE_REMOVE;
             });
         }
@@ -185,8 +193,13 @@ class AuthoraIndicator extends PanelMenu.Button {
     _onDestroy() {
         if (this._idleTimer)
             GLib.source_remove(this._idleTimer);
-        if (this._clipTimer)
+        if (this._clipTimer) {
+            // Disabled (or the shell is restarting) before the timer fired: clear the code now instead.
             GLib.source_remove(this._clipTimer);
+            this._clipTimer = 0;
+            if (this._clipClear)
+                this._clipClear();
+        }
         if (this._sessionId)
             Main.sessionMode.disconnect(this._sessionId);
         if (this._view)

@@ -26,5 +26,6 @@ zip:
 	rsync -a extension/ build/pkg/
 	rsync -a --exclude tests --exclude __pycache__ helper/ build/pkg/helper/
 	rm -rf build/pkg/tests
+	chmod -R go-w build/pkg
 	cd build/pkg && zip -qr ../$(UUID).zip .
 	@echo build/$(UUID).zip
