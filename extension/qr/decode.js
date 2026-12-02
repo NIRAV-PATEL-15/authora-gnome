@@ -1,5 +1,6 @@
-// Decode a QR code from an image file and print its text (nothing if none found).
-// Usage: gjs decode.js <image-path>. Runs as a short-lived subprocess of the helper, never inside GNOME Shell.
+// Decode a QR code from a PNG on stdin and print its text (nothing if none found).
+// Usage: gjs decode.js < image.png  (stdin, so the image, which holds the secret, never touches the disk).
+// Runs as a short-lived subprocess of the helper, never inside GNOME Shell.
 imports.gi.versions.GdkPixbuf = '2.0';
 const { GdkPixbuf, GLib, Gio } = imports.gi;
 
@@ -48,11 +49,34 @@ function loadPng(bytes) {
     return tooBig ? null : loader.get_pixbuf();
 }
 
-function main([path]) {
+const MAX_INPUT = 20 * 1024 * 1024;
+
+function readStdin() {
+    const stdin = new Gio.UnixInputStream({ fd: 0, close_fd: false });
+    const parts = [];
+    let total = 0;
+    for (;;) {
+        const chunk = stdin.read_bytes(CHUNK, null).toArray();
+        if (chunk.length === 0)
+            break;
+        total += chunk.length;
+        if (total > MAX_INPUT)
+            throw new Error('input too large');
+        parts.push(chunk);
+    }
+    const bytes = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) {
+        bytes.set(p, off);
+        off += p.length;
+    }
+    return bytes;
+}
+
+function main() {
     let pb;
     try {
-        const [, bytes] = GLib.file_get_contents(path);
-        pb = loadPng(bytes);
+        pb = loadPng(readStdin());
     } catch (e) {
         return 0;
     }
@@ -77,4 +101,4 @@ function main([path]) {
     return 0;
 }
 
-main(ARGV);
+main();

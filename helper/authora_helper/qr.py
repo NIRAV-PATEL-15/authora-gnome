@@ -3,7 +3,6 @@ import os
 import resource
 import struct
 import subprocess
-import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CANDIDATES = (
@@ -49,15 +48,11 @@ def decode_png(png: bytes, gjs: str = "gjs", script: str = None, timeout: float 
     """Return the QR text in the image, or None. Only PNGs up to MAX_SIDE x MAX_SIDE are handed to the decoder."""
     if not _acceptable(png):
         return None
-    fd, path = tempfile.mkstemp(suffix=".png")
+    # The image holds the secret: it goes over a pipe, never into a file that could outlive us.
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(png)
-        r = subprocess.run([gjs, script or _script(), path], capture_output=True, text=True,
+        r = subprocess.run([gjs, script or _script()], input=png, capture_output=True,
                            timeout=timeout, preexec_fn=_limit_memory)
-        text = r.stdout.strip()
-        return text or None
     except (OSError, subprocess.SubprocessError):
         return None
-    finally:
-        os.unlink(path)
+    text = r.stdout.decode("utf-8", errors="replace").strip()
+    return text or None

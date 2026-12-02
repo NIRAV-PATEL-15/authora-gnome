@@ -42,6 +42,19 @@ class Qr(unittest.TestCase):
     def test_decoder_runs_with_a_memory_limit(self):
         png = open(os.path.join(FIX, "qr-otpauth.png"), "rb").read()
         with mock.patch.object(qr.subprocess, "run") as run:
-            run.return_value = mock.Mock(stdout="x\n")
+            run.return_value = mock.Mock(stdout=b"x\n")
             decode_png(png)
         self.assertIsNotNone(run.call_args.kwargs.get("preexec_fn"))
+
+
+class QrNeverTouchesDisk(unittest.TestCase):
+    def test_png_goes_to_the_decoder_over_stdin(self):
+        png = open(os.path.join(FIX, "qr-otpauth.png"), "rb").read()
+        with mock.patch.object(qr.subprocess, "run") as run, \
+                mock.patch("tempfile.mkstemp") as mkstemp, mock.patch("tempfile.NamedTemporaryFile") as ntf:
+            run.return_value = mock.Mock(stdout=b"otpauth://totp/x?secret=A\n")
+            self.assertEqual(decode_png(png), "otpauth://totp/x?secret=A")
+        mkstemp.assert_not_called()
+        ntf.assert_not_called()
+        self.assertEqual(run.call_args.kwargs.get("input"), png)
+        self.assertNotIn(png, run.call_args.args[0])
